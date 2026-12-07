@@ -5,9 +5,22 @@ REMOTE_HOST="${REMOTE_HOST:?Set REMOTE_HOST to your SSH deployment target}"
 REMOTE_DIR="${REMOTE_DIR:-/opt/demo/knology_news}"
 SERVICE_NAME="${SERVICE_NAME:-knology-news.service}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8882/knology-news/api/health}"
+BACKUP_DIR="${BACKUP_DIR:-${REMOTE_DIR%/}_backups}"
 
 echo "==> Ensure remote directory: ${REMOTE_HOST}:${REMOTE_DIR}"
 ssh "${REMOTE_HOST}" "mkdir -p '${REMOTE_DIR}'"
+
+echo "==> Snapshot remote code and database to ${BACKUP_DIR}"
+ssh "${REMOTE_HOST}" "set -e; mkdir -p '${BACKUP_DIR}'; \
+  ts=\$(date +%Y%m%d-%H%M%S); \
+  if [ -d '${REMOTE_DIR}/app' ]; then \
+    tar -C '${REMOTE_DIR}' --exclude .venv --exclude __pycache__ --exclude logs --exclude '*.db' \
+      -czf '${BACKUP_DIR}'/knology_news-\$ts.tar.gz .; \
+  fi; \
+  if [ -f '${REMOTE_DIR}/data.db' ]; then \
+    ${REMOTE_DIR}/.venv/bin/python -c \"import sqlite3,sys; s=sqlite3.connect(sys.argv[1]); d=sqlite3.connect(sys.argv[2]); s.backup(d)\" \
+      '${REMOTE_DIR}/data.db' '${BACKUP_DIR}'/data-\$ts.db; \
+  fi"
 
 echo "==> Sync project files"
 rsync -az --delete \

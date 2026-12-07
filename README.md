@@ -1,11 +1,12 @@
-# Tech Pulse — 科技 / AI 资讯与 GitHub 趋势
+# 资讯汇览（knology-news）— 科技 / AI 资讯与 GitHub 趋势
 
 定时从 RSS 拉取 **国内**、**国际（英文为主）** 资讯，并解析 **GitHub Trending 多周期榜单**，写入 **SQLite**（默认保留 **5** 天）。前端为单页：主标签 **国内 / 国际 / GitHub 趋势**，国内与国际下按信源分子标签，并按页加载以避免一次性暴露全部保留期数据。信源清单维护在 **`app/rss_sources.py`** 的 `RSS_FEEDS`（增删改 id、label、region、url 即可）。
 
 ## 快速部署
 
 ```bash
-cd technology_news
+git clone https://github.com/walt7870/knology-news.git
+cd knology-news
 python3 -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -30,17 +31,17 @@ location /knology-news/ {
 }
 ```
 
-本服务：`uvicorn main:app --host 127.0.0.1 --port 8882`。若需其它路径，请同步修改 `app/config.py` 中 `URL_PREFIX`、两个 HTML 页面及前端脚本中的路径配置。
+本服务：`uvicorn main:app --host 127.0.0.1 --port 8882`，systemd 示例见 [`deploy/knology-news.service`](deploy/knology-news.service)。若需其它路径，请同步修改 `app/config.py` 中 `URL_PREFIX`、两个 HTML 页面及前端脚本中的路径配置。
 
 ### SSH 发布
 
-`dep.sh` 使用 rsync 同步代码，安装依赖、检查 Python 编译、重启已有 systemd 服务，并在健康检查通过后校验和重载 nginx。服务器需预先配置 Python、systemd 服务和 nginx，脚本不会创建这些配置。
+`dep.sh` 先把远端代码和数据库快照到 `<REMOTE_DIR>_backups/`，再用 rsync 同步代码，安装依赖、检查 Python 编译、重启已有 systemd 服务，并在健康检查通过后校验和重载 nginx。服务器需预先配置 Python、systemd 服务和 nginx，脚本不会创建这些配置。
 
 ```bash
 REMOTE_HOST=user@your-server ./dep.sh
 ```
 
-可用 `REMOTE_DIR`、`SERVICE_NAME`、`HEALTH_URL` 覆盖默认远端目录 `/opt/demo/knology_news`、服务 `knology-news.service` 与内部健康地址。发布前保存服务器代码快照；同步使用 `--delete`，但会保留被排除的环境文件、数据库与虚拟环境。
+可用 `REMOTE_DIR`、`SERVICE_NAME`、`HEALTH_URL`、`BACKUP_DIR` 覆盖默认远端目录 `/opt/demo/knology_news`、服务 `knology-news.service`、内部健康地址与快照目录。同步使用 `--delete`，但会保留被排除的环境文件、数据库与虚拟环境。
 
 ## 目录结构
 
@@ -59,6 +60,8 @@ static/
 main.py                   # 兼容 uvicorn main:app
 update_data.py            # 兼容 cron 入口
 dep.sh                    # SSH / rsync 发布入口
+deploy/                   # systemd 示例
+tests/                    # 单元测试
 ```
 
 ## 定时更新（cron 示例）
@@ -66,7 +69,7 @@ dep.sh                    # SSH / rsync 发布入口
 每 30 分钟拉一次（按负载自行调整）：
 
 ```cron
-*/30 * * * * cd /path/to/technology_news && .venv/bin/python update_data.py >> /var/log/tech_news.log 2>&1
+*/30 * * * * cd /path/to/knology-news && .venv/bin/python update_data.py >> /var/log/tech_news.log 2>&1
 ```
 
 ## API
@@ -112,3 +115,7 @@ python -m unittest discover -s tests -v
 - 列表按发布时间倒序（无发布时间时用链接中的日期或首次入库时间）；保留期按「最近一次仍出现在 RSS 中」计算，更新频率低的博客也不会被清空。
 - GitHub 页面结构可能变更，若解析失败请检查 `app/services/fetch_github.py` 中的选择器。
 - 请遵守各站点 robots / 使用条款；RSS 优先于整站爬取。
+
+## 许可
+
+[MIT](LICENSE)
