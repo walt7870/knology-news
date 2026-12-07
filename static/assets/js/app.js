@@ -77,44 +77,11 @@ function safeUrl(u) {
 }
 
 function showInfo(t) {
-  $("msg").innerHTML = '<p class="notice" role="status">' + esc(t) + "</p>";
+  $("msg").innerHTML = '<p class="state-msg" role="status">' + esc(t) + "</p>";
 }
 
-// 错误常驻显示；传入 retry 时给出「重试」按钮
-function showErr(t, retry) {
-  $("msg").innerHTML =
-    '<div class="notice err" role="alert"><span>' + esc(t) + "</span>" +
-    (retry ? '<button type="button" class="btn" id="btnRetry">重试</button>' : "") + "</div>";
-  if (retry) $("btnRetry").addEventListener("click", () => { clearMsg(); retry(); });
-}
-
-// 时间都按北京时间显示（接口给的 *_display 已是 Asia/Shanghai）
-const SH_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
-
-function itemTime(it) {
-  return it.published_at_display || it.fetched_at_display || "";
-}
-
-function dayLabel(disp) {
-  if (!disp) return "时间未知";
-  const day = disp.slice(0, 10);
-  const today = SH_DAY.format(new Date());
-  const yesterday = SH_DAY.format(new Date(Date.now() - 86400000));
-  const md = Number(day.slice(5, 7)) + "月" + Number(day.slice(8, 10)) + "日";
-  if (day === today) return "今天 · " + md;
-  if (day === yesterday) return "昨天 · " + md;
-  return md;
-}
-
-function relTime(disp) {
-  if (!disp) return "";
-  const t = Date.parse(disp.replace(" ", "T") + ":00+08:00");
-  if (Number.isNaN(t)) return "";
-  const m = Math.round((Date.now() - t) / 60000);
-  if (m < 1) return "刚刚";
-  if (m < 60) return m + " 分钟前";
-  if (m < 1440) return Math.floor(m / 60) + " 小时前";
-  return Math.floor(m / 1440) + " 天前";
+function showErr(t) {
+  $("msg").innerHTML = '<p class="state-msg err" role="alert">' + esc(t) + "</p>";
 }
 
 function clearMsg() {
@@ -222,17 +189,15 @@ function addSourceTab(id, label) {
   b.textContent = label;
   b.dataset.sourceId = id;
   b.setAttribute("aria-selected", sourceId === id ? "true" : "false");
-  b.addEventListener("click", () => selectSource(id));
+  b.addEventListener("click", () => {
+    sourceId = id;
+    syncTabState();
+    updateHead();
+    renderCurrentView();
+    loadNewsPage(true);
+    pushHash();
+  });
   $("subSourceTabs").appendChild(b);
-}
-
-function selectSource(id) {
-  sourceId = id;
-  syncTabState();
-  updateHead();
-  renderCurrentView();
-  loadNewsPage(true);
-  pushHash();
 }
 
 function syncTabState() {
@@ -240,10 +205,7 @@ function syncTabState() {
     btn.setAttribute("aria-selected", btn.dataset.mega === megaTab ? "true" : "false");
   });
   document.querySelectorAll("[data-source-id]").forEach((btn) => {
-    const on = (btn.dataset.sourceId || "") === sourceId;
-    btn.setAttribute("aria-selected", on ? "true" : "false");
-    // 窄屏胶囊横向滚动时，把选中的信源滚进视野
-    if (on && sourceId) btn.scrollIntoView({ block: "nearest", inline: "center" });
+    btn.setAttribute("aria-selected", (btn.dataset.sourceId || "") === sourceId ? "true" : "false");
   });
   document.querySelectorAll("[data-gh-period]").forEach((btn) => {
     btn.setAttribute("aria-selected", btn.dataset.ghPeriod === githubPeriod ? "true" : "false");
@@ -252,8 +214,7 @@ function syncTabState() {
 
 function setLoading(message) {
   $("placeholder").style.display = "block";
-  $("placeholder").textContent = message || "加载中…";
-  $("resultMeta").textContent = "";
+  $("placeholder").textContent = message || "加载中...";
   $("listNews").hidden = true;
   $("wrapGh").hidden = true;
   $("pager").hidden = true;
@@ -266,40 +227,28 @@ function renderNewsList(state) {
   el.hidden = false;
   el.innerHTML = "";
 
-  $("resultMeta").textContent = state.total ? state.items.length + " / " + state.total + " 条" : "";
+  $("resultMeta").textContent = state.total ? "已载入 " + state.items.length + " / " + state.total + " 条" : "";
 
   if (!state.items.length) {
-    el.innerHTML =
-      '<li><p class="state-msg">' +
-      (sourceId ? "这个信源最近几天没有新内容。" : "暂时没有内容，稍后再来看看。") +
-      (sourceId ? ' <button type="button" class="btn" id="btnAllSources">看全部信源</button>' : "") +
-      "</p></li>";
-    if (sourceId) $("btnAllSources").addEventListener("click", () => selectSource(""));
+    el.innerHTML = '<li><p class="state-msg">当前筛选下暂无内容</p></li>';
   } else {
     const frag = document.createDocumentFragment();
-    let lastDay = null;
-    // 平均每天不到两条（如更新慢的博客）时不分组，时间列直接写日期，避免一条一个日期标题
-    const days = new Set(state.items.map((it) => itemTime(it).slice(0, 10))).size;
-    const grouped = state.items.length >= days * 2;
     state.items.forEach((it) => {
-      const disp = itemTime(it);
-      const label = dayLabel(disp);
-      if (grouped && label !== lastDay) {
-        const h = document.createElement("li");
-        h.className = "day";
-        h.textContent = label;
-        frag.appendChild(h);
-        lastDay = label;
-      }
       const li = document.createElement("li");
-      // 已选单个信源时不再逐行重复信源名
-      const source = sourceId ? "" : it.source || it.source_id || "";
+      const time = it.published_at_display || it.fetched_at_display || "";
+      const source = it.source || it.source_id || "来源";
       li.innerHTML =
-        '<a class="row-link" href="' + esc(safeUrl(it.url)) + '" target="_blank" rel="noopener noreferrer">' +
-        '<span class="time">' + esc(grouped ? disp.slice(11, 16) : disp.slice(5, 10)) + "</span>" +
-        '<span class="row-title">' + esc(it.title) + "</span>" +
-        '<span class="meta-line"><span class="src">' + esc(source) + "</span>" +
-        '<span class="ago">' + esc(relTime(disp)) + "</span></span></a>";
+        '<a class="row-link" href="' +
+        esc(safeUrl(it.url)) +
+        '" target="_blank" rel="noopener noreferrer">' +
+        '<span class="row-title">' +
+        esc(it.title) +
+        "</span>" +
+        '<span class="row-meta"><span class="chip">' +
+        esc(source) +
+        "</span>" +
+        (time ? '<span class="time">' + esc(time) + "</span>" : "") +
+        "</span></a>";
       frag.appendChild(li);
     });
     el.appendChild(frag);
@@ -307,7 +256,7 @@ function renderNewsList(state) {
 
   $("pager").hidden = !state.hasMore;
   $("btnMore").disabled = loadingMore;
-  $("btnMore").textContent = loadingMore ? "加载中…" : "加载更多";
+  $("btnMore").textContent = loadingMore ? "加载中..." : "加载更多";
 }
 
 function renderGithub(items) {
@@ -326,7 +275,7 @@ function renderGithub(items) {
   note.hidden = !note.textContent;
 
   if (!items.length) {
-    el.innerHTML = '<li><p class="state-msg">这个榜单暂时没有数据，下次定时更新后再来看看。</p></li>';
+    el.innerHTML = '<li><p class="state-msg">本周期暂无数据，可先执行同步。</p></li>';
     return;
   }
 
@@ -374,8 +323,8 @@ async function loadSourcesAndStats() {
 
   if (st.ok) {
     const s = await st.json();
-    const t = s.latest_github_batch_display ? " · 更新于 " + s.latest_github_batch_display.slice(5) : "";
-    $("statLine").textContent = "共 " + s.news_count + " 条" + t;
+    const t = s.latest_github_batch_display ? " · GitHub " + s.latest_github_batch_display : "";
+    $("statLine").textContent = "收录 " + s.news_count + " 条" + t;
   }
 }
 
@@ -410,9 +359,7 @@ async function loadNewsPage(reset) {
     target.loaded = true;
     renderNewsList(target);
   } catch (e) {
-    const page1 = nextPage === 1;
-    if (page1) $("placeholder").style.display = "none";
-    showErr(page1 ? "资讯没有加载出来，请检查网络后重试。" : "下一页没有加载出来。", () => loadNewsPage(page1));
+    showErr(e.message || String(e));
   } finally {
     loadingMore = false;
     const latest = getNewsState();
@@ -434,8 +381,7 @@ async function loadGithubPeriod() {
     githubCache.set(githubPeriod, data.items || []);
     renderGithub(githubCache.get(githubPeriod));
   } catch (e) {
-    $("placeholder").style.display = "none";
-    showErr("GitHub 趋势没有加载出来，请检查网络后重试。", loadGithubPeriod);
+    showErr(e.message || String(e));
   }
 }
 
@@ -555,7 +501,6 @@ async function applySyncAvailability() {
     const r = await fetch(apiUrl("/api/auth/status"));
     const st = await r.json();
     $("btnSync").hidden = Boolean(st.sync_requires_token) && !localStorage.getItem("updateToken");
-    $("btnSync").title = "让服务器立即抓取一次最新内容";
   } catch {
     /* 拿不到状态时保持按钮，点击后由服务端判定 */
   }
@@ -573,8 +518,7 @@ async function init() {
     if (megaTab === "github") await loadGithubPeriod();
     else await loadNewsPage(true);
   } catch (e) {
-    $("placeholder").style.display = "none";
-    showErr("页面没有加载出来，请检查网络后重试。", () => location.reload());
+    showErr(e.message || String(e));
   }
   updateSyncButton();
   setInterval(updateSyncButton, 30000);
