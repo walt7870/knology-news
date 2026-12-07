@@ -3,64 +3,52 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="description" content="国内、国际与 GitHub 趋势等多版块信源分栏聚合，支持分页浏览与按需加载。" />
+  <meta name="description" content="国内、国际科技与 AI 资讯按时间汇总，附 GitHub 趋势榜。" />
+  <meta name="color-scheme" content="light dark" />
   <title>资讯汇览</title>
   <link rel="stylesheet" href="/knology-news/assets/css/app.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <header class="topbar">
-      <div>
-        <p class="eyebrow">Tech Pulse</p>
-        <h1>资讯汇览</h1>
-      </div>
-      <div class="actions">
-        <span class="stat-line" id="statLine">统计加载中</span>
-        <span class="user-badge" id="userBadge" hidden></span>
-        <a class="ghost-link" id="navLogin" href="#">登录</a>
-        <button type="button" class="ghost-button" id="btnLogout" hidden>退出</button>
-        <button type="button" class="sync-button" id="btnSync" title="从服务器拉取各版块最新条目">
-          <span aria-hidden="true">↻</span>
-          <span id="syncLabel">同步</span>
-        </button>
-      </div>
-    </header>
-
-    <div class="workspace">
-      <aside class="rail" aria-label="筛选">
-        <nav class="primary-tabs" role="tablist" aria-label="版块">
-          <button type="button" role="tab" data-mega="domestic" aria-selected="true" aria-controls="panel-main">国内</button>
-          <button type="button" role="tab" data-mega="international" aria-selected="false" aria-controls="panel-main">国际</button>
-          <button type="button" role="tab" data-mega="github" aria-selected="false" aria-controls="panel-main">GitHub</button>
-        </nav>
-        <div class="source-panel">
-          <div class="filter-title" id="filterTitle">信源</div>
-          <div class="filter-tabs" id="subSourceTabs" role="tablist" aria-label="筛选"></div>
-        </div>
-      </aside>
-
-      <main class="content" id="panel-main" role="tabpanel" aria-label="当前版块内容">
-        <div class="content-head">
-          <div>
-            <p class="section-kicker" id="sectionKicker">国内资讯</p>
-            <h2 id="panelHeading">全部信源</h2>
-          </div>
-          <p class="result-meta" id="resultMeta"></p>
-        </div>
-
-        <div id="msg"></div>
-        <ul class="feed" id="listNews" hidden></ul>
-        <div class="gh-panel" id="wrapGh" hidden>
-          <p class="batch-note" id="ghBatchNote" hidden></p>
-          <ol class="gh-list" id="listGh"></ol>
-        </div>
-        <p class="state-msg" id="placeholder">加载中...</p>
-        <div class="pager" id="pager" hidden>
-          <button type="button" class="load-more" id="btnMore">加载更多</button>
-        </div>
-      </main>
+  <header class="top">
+    <div class="bar">
+      <a class="brand" href="/knology-news/">资讯汇览</a>
+      <nav class="seg primary-tabs" role="tablist" aria-label="版块">
+        <button type="button" role="tab" data-mega="domestic" aria-selected="true" aria-controls="panel-main">国内</button>
+        <button type="button" role="tab" data-mega="international" aria-selected="false" aria-controls="panel-main">国际</button>
+        <button type="button" role="tab" data-mega="github" aria-selected="false" aria-controls="panel-main">GitHub</button>
+      </nav>
+      <span class="spacer"></span>
+      <span class="stat-line" id="statLine"></span>
+      <span class="user-badge" id="userBadge" hidden></span>
+      <a class="btn" id="navLogin" href="/knology-news/login">登录</a>
+      <button type="button" class="btn" id="btnLogout" hidden>退出</button>
+      <button type="button" class="btn" id="btnSync" title="让服务器立即抓取一次最新内容" hidden>
+        <span id="syncLabel">同步</span>
+      </button>
     </div>
-  </div>
+    <div class="filters">
+      <span class="sr-only" id="filterTitle">信源</span>
+      <div class="chips" id="subSourceTabs" role="tablist" aria-labelledby="filterTitle"></div>
+    </div>
+  </header>
+
+  <main class="content" id="panel-main" role="tabpanel" aria-labelledby="panelHeading">
+    <div class="content-head">
+      <h1 class="panel-heading"><span id="sectionKicker">国内资讯</span><span class="sep" aria-hidden="true">·</span><span id="panelHeading">全部信源</span></h1>
+      <p class="result-meta" id="resultMeta"></p>
+    </div>
+
+    <div id="msg" aria-live="polite"></div>
+    <ol class="feed" id="listNews" hidden></ol>
+    <div class="gh-panel" id="wrapGh" hidden>
+      <p class="batch-note" id="ghBatchNote" hidden></p>
+      <ol class="gh-list" id="listGh"></ol>
+    </div>
+    <p class="state-msg" id="placeholder">加载中…</p>
+    <div class="pager" id="pager" hidden>
+      <button type="button" class="btn load-more" id="btnMore">加载更多</button>
+    </div>
+  </main>
 
   <script src="/knology-news/assets/js/app.js" defer></script>
 </body>
