@@ -7,6 +7,12 @@ SERVICE_NAME="${SERVICE_NAME:-knology-news.service}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8882/knology-news/api/health}"
 BACKUP_DIR="${BACKUP_DIR:-${REMOTE_DIR%/}_backups}"
 
+# 复用同一条 SSH 连接：部分服务器会拒绝短时间内的多次新连接，中途断开会留下半部署状态。
+CONTROL_DIR="$(mktemp -d /tmp/kn-dep.XXXXXX)"  # 短路径：macOS 套接字路径上限 104 字节
+ssh() { command ssh -o ControlMaster=auto -o ControlPath="${CONTROL_DIR}/%h" -o ControlPersist=120 "$@"; }
+cleanup() { command ssh -o ControlPath="${CONTROL_DIR}/%h" -O exit "${REMOTE_HOST}" 2>/dev/null || true; rm -rf "${CONTROL_DIR}"; }
+trap cleanup EXIT
+
 echo "==> Ensure remote directory: ${REMOTE_HOST}:${REMOTE_DIR}"
 ssh "${REMOTE_HOST}" "mkdir -p '${REMOTE_DIR}'"
 
@@ -38,7 +44,7 @@ rsync -az --delete \
   --exclude '*.log' \
   --exclude '*.db' \
   --exclude '.DS_Store' \
-  -e ssh ./ "${REMOTE_HOST}:${REMOTE_DIR}/"
+  -e "ssh -o ControlMaster=auto -o ControlPath=${CONTROL_DIR}/%h" ./ "${REMOTE_HOST}:${REMOTE_DIR}/"
 
 echo "==> Prepare Python environment and validate imports"
 ssh "${REMOTE_HOST}" "cd '${REMOTE_DIR}' && \
