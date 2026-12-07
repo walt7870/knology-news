@@ -246,6 +246,7 @@ def run_rss_feeds() -> dict[str, int]:
                     published,
                     region=region,
                     source_id=fid,
+                    pubdate_tz=feed.get("pubdate_tz"),
                 )
                 n += 1
             counts[key] = n

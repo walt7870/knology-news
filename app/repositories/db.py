@@ -6,8 +6,8 @@ from typing import Any, Generator
 from app.config import DB_PATH, RETENTION_DAYS
 from app.services.time_display import date_from_url, to_utc_iso
 
-# 发布时间超过「当前时间 + 该值」视为源站时钟错误，改用首次入库时间排序。
-FUTURE_TOLERANCE = timedelta(days=1)
+# 发布时间晚于「当前时间 + 该值」视为源站时间错误（时区错标、定时发布），改用首次入库时间排序。
+FUTURE_TOLERANCE = timedelta(minutes=10)
 
 
 def _utc_now() -> str:
@@ -58,8 +58,10 @@ def _migrate_news(conn: sqlite3.Connection) -> None:
         )
 
 
-def _normalize_published(raw: str | None, url: str | None = None) -> str | None:
-    ts = to_utc_iso(raw)
+def _normalize_published(
+    raw: str | None, url: str | None = None, wall_clock_tz: str | None = None
+) -> str | None:
+    ts = to_utc_iso(raw, wall_clock_tz)
     if ts is None:
         dt = date_from_url(url)
         if dt is None:
@@ -216,6 +218,7 @@ def upsert_news(
     *,
     region: str,
     source_id: str,
+    pubdate_tz: str | None = None,
 ) -> bool:
     """category 列写入 region，兼容旧索引；展示用 source、source_id。
 
@@ -223,7 +226,7 @@ def upsert_news(
     first_seen_at 只在首次入库时写入；列表按 sort_at（发布时间，缺失时用首次入库时间）排序。
     """
     fetched = _utc_now()
-    published_ts = _normalize_published(published_at, url)
+    published_ts = _normalize_published(published_at, url, pubdate_tz)
     with get_conn() as conn:
         cur = conn.execute(
             """

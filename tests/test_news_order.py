@@ -21,6 +21,9 @@ class TimeParsingTests(unittest.TestCase):
         self.assertIsNone(to_utc_iso(None))
         self.assertIsNone(to_utc_iso("not a date"))
 
+    def test_mislabeled_gmt_reinterpreted_as_local(self):
+        self.assertEqual(to_utc_iso("Mon, 07 Dec 2026 10:00:00 GMT", "Asia/Shanghai"), "2026-12-07T02:00:00Z")
+
     def test_display_is_shanghai(self):
         self.assertEqual(format_shenzhen("2026-12-02 19:33:24  +0800"), "2026-12-02 19:33")
 
@@ -58,6 +61,14 @@ class NewsOrderTests(unittest.TestCase):
         self._add("https://x/recent", "2026-12-03T00:00:00Z")
         items = self.db.fetch_news_page("domestic", 1, 10)["items"]
         self.assertEqual(items[-1]["url"], "https://tech.meituan.com/2026/11/20/post.html")
+
+    def test_display_prefers_normalized_time(self):
+        from app.services.time_display import enrich_news_item
+
+        self.db.upsert_news("t", "https://x/infoq", None, "InfoQ", "Mon, 07 Dec 2026 10:00:00 GMT",
+                            region="domestic", source_id="infoq_cn", pubdate_tz="Asia/Shanghai")
+        item = enrich_news_item(self.db.fetch_news_page("domestic", 1, 10)["items"][0])
+        self.assertEqual(item["published_at_display"], "2026-12-07 10:00")
 
     def test_future_dates_fall_back_to_first_seen(self):
         self._add("https://x/future", "2099-01-01T00:00:00Z")

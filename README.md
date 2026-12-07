@@ -90,7 +90,7 @@ tests/                    # 单元测试
 
 ## 自定义信源
 
-编辑 **`app/rss_sources.py`** 中 `RSS_FEEDS`：每条需含 `id`（英文标识）、`label`（界面显示）、`region`（`domestic` 或 `international`）、`url`（RSS 地址），可选 `max_items`。GitHub 趋势在更新脚本中会抓取 **日/周/月**（trending 页）及 **季/年**（Search API，可选 `GITHUB_TOKEN`）；基础 URL 见 **`app/config.py`** 中 `GITHUB_TRENDING_BASE`。
+编辑 **`app/rss_sources.py`** 中 `RSS_FEEDS`：每条需含 `id`（英文标识）、`label`（界面显示）、`region`（`domestic` 或 `international`）、`url`（RSS 地址），可选 `max_items`、`alt_urls`（备用地址）、`pubdate_tz`（源站把本地时间错标为 GMT 时按该时区重新解释，如 InfoQ 中文）。修改时间规则后可运行 `python scripts/renormalize_times.py` 重算已入库数据。GitHub 趋势在更新脚本中会抓取 **日/周/月**（trending 页）及 **季/年**（Search API，可选 `GITHUB_TOKEN`）；基础 URL 见 **`app/config.py`** 中 `GITHUB_TRENDING_BASE`。
 
 量子位官方 RSS 若被 CDN 拦截，会自动用 `QBITAI_API_URL` 指向的 WordPress REST API 补齐。
 

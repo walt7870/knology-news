@@ -18,6 +18,8 @@ class FeedEntry(TypedDict, total=False):
     max_items: int
     # 主 URL 失败或为空时再尝试（如主 feed 被 CDN 403 时换镜像路径）
     alt_urls: list[str]
+    # 源站把本地时间错标为 GMT 等时区时，按该时区重新解释发布时间的钟面值
+    pubdate_tz: str
 
 
 RSS_FEEDS: list[FeedEntry] = [
@@ -61,6 +63,8 @@ RSS_FEEDS: list[FeedEntry] = [
         "region": "domestic",
         "url": "https://www.infoq.cn/feed",
         "max_items": 24,
+        # pubDate 标的是 GMT，实际是北京时间（2026-12-07 核对：上午 10:07 已抓到 "10:00 GMT" 的文章）
+        "pubdate_tz": "Asia/Shanghai",
     },
     {
         "id": "ruanyifeng",

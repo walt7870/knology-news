@@ -66,11 +66,16 @@ def date_from_url(url: str | None) -> datetime | None:
         return None
 
 
-def to_utc_iso(raw: str | None) -> str | None:
-    """解析任意常见时间字符串，返回可按字典序排序的 UTC ISO（YYYY-MM-DDTHH:MM:SSZ）。"""
+def to_utc_iso(raw: str | None, wall_clock_tz: str | None = None) -> str | None:
+    """解析任意常见时间字符串，返回可按字典序排序的 UTC ISO（YYYY-MM-DDTHH:MM:SSZ）。
+
+    wall_clock_tz：忽略原串里的时区，把钟面时间按该时区解释（处理把本地时间错标为 GMT 的源）。
+    """
     dt = parse_datetime_loose(raw)
     if dt is None:
         return None
+    if wall_clock_tz:
+        dt = dt.replace(tzinfo=ZoneInfo(wall_clock_tz))
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -84,8 +89,9 @@ def format_shenzhen(raw: str | None) -> str | None:
 
 def enrich_news_item(row: dict) -> dict:
     out = dict(row)
-    out["published_at_display"] = format_shenzhen(row.get("published_at")) or format_shenzhen(
-        out.pop("published_ts", None)
+    # 优先用规范化后的发布时间（已修正错标时区、URL 日期兜底），没有再用原始串
+    out["published_at_display"] = format_shenzhen(out.pop("published_ts", None)) or format_shenzhen(
+        row.get("published_at")
     )
     out["fetched_at_display"] = format_shenzhen(row.get("fetched_at"))
     return out
