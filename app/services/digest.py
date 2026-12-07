@@ -45,22 +45,76 @@ log = logging.getLogger(__name__)
 SH = ZoneInfo("Asia/Shanghai")
 
 
-def _stars(text: str | None, prefix: str) -> str:
+def _num(text: str | None) -> int:
     m = re.search(r"[\d,]+", text or "")
-    return f"{prefix} +{m.group(0)} ★" if m else ""
+    return int(m.group(0).replace(",", "")) if m else 0
+
+
+def _stars(text: str | None, prefix: str) -> str:
+    n = _num(text)
+    return f"{prefix} +{n:,} ★" if n else ""
 
 
 def _md(text: str) -> str:
-    """飞书 lark_md 里会被当成格式的字符做最小转义。"""
-    return (text or "").replace("[", "［").replace("]", "］").replace("*", "＊").replace("\n", " ")
+    """飞书 markdown 里会被当成格式或标签的字符做最小转义（代码块内不用）。"""
+    return (
+        (text or "")
+        .replace("<", "＜")
+        .replace(">", "＞")
+        .replace("[", "［")
+        .replace("]", "］")
+        .replace("*", "＊")
+        .replace("`", "'")
+        .replace("\n", " ")
+    )
 
 
-def _how(guide: dict) -> str:
-    if guide.get("install"):
-        return "安装：" + _md(guide["install"][0])
-    if guide.get("usage"):
-        return "上手：" + _md(guide["usage"][0])
-    return ""
+def _code(cmds: list[str]) -> str:
+    fence = "`" * 3
+    body = "\n".join(c.replace(fence, "'" * 3) for c in cmds)
+    return f"{fence}bash\n{body}\n{fence}"
+
+
+def _panel(r: dict, g: dict, label: str, stars_prefix: str, detail: bool) -> dict:
+    """单个仓库：收起时看名字和一句话，展开看怎么用。"""
+    one = _md(g.get("one_liner") or r.get("description") or "暂无简介")
+    meta = " · ".join(x for x in [r.get("language") or "", _stars(r.get("stars_today"), stars_prefix)] if x)
+    title = f"**{label}{_md(r['repo_name'])}**　<font color='grey'>{_md(meta)}</font>\n{one}"
+    parts = []
+    if not g:
+        parts.append("<font color='grey'>解读还没生成，下次更新后补上。</font>")
+    if g.get("audience"):
+        parts.append(f"**适合**　{_md(g['audience'])}")
+    if detail and g.get("install"):
+        parts.append("**安装**\n" + _code(g["install"][:2]))
+    if detail and g.get("usage"):
+        parts.append("**上手**\n" + "\n".join(f"{n}. {_md(x)}" for n, x in enumerate(g["usage"], 1)))
+    if detail and g.get("notes"):
+        parts.append("**注意**\n" + "\n".join(f"- {_md(x)}" for x in g["notes"][:2]))
+    lic = g.get("license")
+    parts.append(f"[打开仓库]({r['url']})" + (f"　<font color='grey'>许可证 {_md(lic)}</font>" if lic else ""))
+    return {
+        "tag": "collapsible_panel",
+        "expanded": False,
+        "header": {
+            "title": {"tag": "markdown", "content": title},
+            "vertical_align": "top",
+            "icon": {"tag": "standard_icon", "token": "down-small-ccm_outlined", "size": "16px 16px"},
+            "icon_position": "right",
+            "icon_expanded_angle": -180,
+        },
+        "border": {"color": "grey", "corner_radius": "6px"},
+        "padding": "4px 8px 4px 8px",
+        "vertical_spacing": "8px",
+        "elements": [{"tag": "markdown", "content": "\n\n".join(parts)}],
+    }
+
+
+def _section(title: str) -> dict:
+    return {"tag": "markdown", "content": f"**{title}**", "margin": "8px 0 0 0"}
+
+
+CARD_MAX_BYTES = 28000  # 飞书卡片上限约 30KB
 
 
 def build_card(now: datetime) -> tuple[dict, list[str]]:
@@ -70,67 +124,91 @@ def build_card(now: datetime) -> tuple[dict, list[str]]:
     guides = get_repo_guides(keys)
     states = get_repo_guide_states(keys)
 
-    elements: list[dict] = []
     pushed: list[str] = []
-
-    lines = []
+    day_rows = []
     for r in daily:
         key = repo_key(r["url"])
-        g = guides.get(key or "", {})
-        head = f"**{r['rank']}. [{_md(r['repo_name'])}]({r['url']})**"
-        meta = " · ".join(x for x in [r.get("language") or "", _stars(r.get("stars_today"), "今日")] if x)
-        block = [head + (f"　{meta}" if meta else "")]
-        block.append(_md(g.get("one_liner") or r.get("description") or "（暂无简介）"))
-        how = _how(g)
-        if how:
-            block.append(how)
-        lines.append("\n".join(block))
+        day_rows.append((r, guides.get(key or "", {})))
         if key:
             pushed.append(key)
-    if lines:
-        elements.append({"tag": "div", "text": {"tag": "lark_md", "content": "\n\n".join(lines)}})
-
     # 月榜：只列以前没推送过的仓库，避免每天重复
-    fresh = []
+    month_rows = []
     for r in monthly:
         key = repo_key(r["url"])
         if not key or key in pushed or (states.get(key) or {}).get("pushed_at"):
             continue
-        g = guides.get(key, {})
-        fresh.append(
-            f"**[{_md(r['repo_name'])}]({r['url']})** {_stars(r.get('stars_today'), '本月')}\n"
-            + _md(g.get("one_liner") or r.get("description") or "（暂无简介）")
-        )
+        month_rows.append((r, guides.get(key, {})))
         pushed.append(key)
-    if fresh:
-        elements.append({"tag": "hr"})
-        elements.append({"tag": "div", "text": {"tag": "lark_md", "content": "**月榜新上榜**\n\n" + "\n\n".join(fresh)}})
 
-    elements.append({"tag": "hr"})
-    elements.append(
-        {
-            "tag": "action",
-            "actions": [
+    def assemble(detail: bool) -> dict:
+        elements: list[dict] = []
+        if day_rows:
+            top_r, top_g = max(day_rows, key=lambda x: _num(x[0].get("stars_today")))
+            focus = (
+                "<font color='grey'>今日涨星最多</font>\n"
+                f"**{_md(top_r['repo_name'])}**　{_stars(top_r.get('stars_today'), '今日')}\n"
+                + _md(top_g.get("one_liner") or top_r.get("description") or "")
+            )
+            elements.append(
                 {
-                    "tag": "button",
-                    "text": {"tag": "plain_text", "content": "查看完整用法解读"},
-                    "type": "primary",
-                    "url": PUBLIC_URL.rstrip("/") + "/#github",
+                    "tag": "column_set",
+                    "background_style": "turquoise-50",
+                    "columns": [
+                        {
+                            "tag": "column",
+                            "width": "weighted",
+                            "weight": 1,
+                            "padding": "8px 12px 8px 12px",
+                            "elements": [{"tag": "markdown", "content": focus}],
+                        }
+                    ],
                 }
-            ],
+            )
+            elements.append(_section("日榜 · 点开看怎么用"))
+            elements += [_panel(r, g, f"{r['rank']}. ", "今日", detail) for r, g in day_rows]
+        if month_rows:
+            elements.append(_section("月榜新上榜"))
+            elements += [_panel(r, g, "", "本月", detail) for r, g in month_rows]
+        elements.append(
+            {
+                "tag": "button",
+                "text": {"tag": "plain_text", "content": "在资讯汇览查看全部"},
+                "type": "primary_filled",
+                "margin": "8px 0 0 0",
+                "behaviors": [{"type": "open_url", "default_url": PUBLIC_URL.rstrip("/") + "/#github"}],
+            }
+        )
+        elements.append(
+            {
+                "tag": "markdown",
+                "content": "<font color='grey'>解读由 AI 根据仓库 README 整理，执行命令前请核对原仓库。</font>",
+                "text_size": "notation",
+            }
+        )
+        top = day_rows[0][0]["repo_name"] if day_rows else ""
+        subtitle = f"日榜 {len(day_rows)} 个" + (f" · 月榜新上榜 {len(month_rows)} 个" if month_rows else "")
+        return {
+            "schema": "2.0",
+            "config": {
+                "width_mode": "default",
+                "summary": {"content": f"GitHub 趋势日报：{top} 等 {len(day_rows)} 个仓库"},
+            },
+            "header": {
+                "title": {"tag": "plain_text", "content": f"GitHub 趋势日报 · {now.month}月{now.day}日"},
+                "subtitle": {"tag": "plain_text", "content": subtitle},
+                "template": "turquoise",
+            },
+            "body": {
+                "direction": "vertical",
+                "padding": "12px 12px 16px 12px",
+                "vertical_spacing": "8px",
+                "elements": elements,
+            },
         }
-    )
-    elements.append(
-        {"tag": "note", "elements": [{"tag": "plain_text", "content": "解读由 AI 根据仓库 README 整理，执行命令前请核对原仓库。"}]}
-    )
-    card = {
-        "config": {"wide_screen_mode": True},
-        "header": {
-            "title": {"tag": "plain_text", "content": f"GitHub 趋势日报 · {now.month}月{now.day}日"},
-            "template": "turquoise",
-        },
-        "elements": elements,
-    }
+
+    card = assemble(detail=True)
+    if len(json.dumps(card, ensure_ascii=False).encode()) > CARD_MAX_BYTES:
+        card = assemble(detail=False)  # 超长时只保留一句话和「适合」，详细用法看网站
     return card, pushed
 
 

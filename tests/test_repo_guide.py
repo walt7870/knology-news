@@ -164,11 +164,13 @@ class RepoGuideTests(unittest.TestCase):
             card = post.call_args.kwargs["json"]["card"]
             text = json.dumps(card, ensure_ascii=False)
             self.assertIn("在普通电脑上一键本地运行大模型", text)
-            self.assertIn("安装：pip install strata", text)
+            self.assertIn("pip install strata", text)
+            self.assertEqual(card["schema"], "2.0")
             self.assertIn("今日 +1,170 ★", text)
             self.assertIn("月榜新上榜", text)
-            self.assertEqual(text.count("pingdotgg / t3code"), 1)
-            self.assertEqual(text.count("Niko1221 / Strata"), 1)  # 已在日榜出现，月榜不重复
+            titles = [e["header"]["title"]["content"] for e in card["body"]["elements"] if e["tag"] == "collapsible_panel"]
+            self.assertEqual(sum("pingdotgg / t3code" in t for t in titles), 1)
+            self.assertEqual(sum("Niko1221 / Strata" in t for t in titles), 1)  # 已在日榜出现，月榜不重复
 
             # 第二天月榜里的仓库都推送过了，不再出现「月榜新上榜」
             FakeDT.current = seven.replace(day=8)
