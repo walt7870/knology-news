@@ -188,11 +188,6 @@ function hueOf(key) {
   return HUES[h % HUES.length];
 }
 
-function setHud(id, text) {
-  const el = $(id);
-  if (el) el.textContent = text;
-}
-
 function updateHead() {
   const section = megaTab === "domestic" ? "国内资讯" : megaTab === "international" ? "国际资讯" : "GitHub 趋势";
   $("sectionKicker").textContent = section;
@@ -288,7 +283,6 @@ function renderNewsList(state) {
   el.innerHTML = "";
 
   $("resultMeta").textContent = state.total ? state.items.length + " / " + state.total + " 条" : "";
-  setHud("hudList", String(state.total || 0));
 
   if (!state.items.length) {
     el.innerHTML =
@@ -340,7 +334,6 @@ function renderGithub(items) {
   $("placeholder").style.display = "none";
   $("pager").hidden = true;
   $("resultMeta").textContent = items.length ? items.length + " 个仓库" : "";
-  setHud("hudList", String(items.length));
   el.innerHTML = "";
 
   const note = $("ghBatchNote");
@@ -397,7 +390,6 @@ async function loadSourcesAndStats() {
   const ms = await rs.json();
   manifest.domestic = ms.domestic || [];
   manifest.international = ms.international || [];
-  setHud("hudSources", String(manifest.domestic.length + manifest.international.length));
   // 按列表顺序分配色相，同一区内的信源颜色互不重复
   [manifest.domestic, manifest.international].forEach((list) =>
     list.forEach((src, i) => {
@@ -411,8 +403,6 @@ async function loadSourcesAndStats() {
     const s = await st.json();
     const t = s.latest_github_batch_display ? " · 更新于 " + s.latest_github_batch_display.slice(5) : "";
     $("statLine").textContent = "共 " + s.news_count + " 条" + t;
-    setHud("hudTotal", String(s.news_count));
-    setHud("hudUpdated", s.latest_github_batch_display ? s.latest_github_batch_display.slice(5) : "—");
   }
 }
 

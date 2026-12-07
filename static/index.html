@@ -4,20 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="description" content="国内、国际科技与 AI 资讯按时间汇总，附 GitHub 趋势榜。" />
-  <meta name="color-scheme" content="dark" />
-  <meta name="theme-color" content="#060a14" />
+  <meta name="color-scheme" content="light dark" />
   <title>资讯汇览</title>
   <link rel="stylesheet" href="/knology-news/assets/css/app.css" />
 </head>
 <body>
   <header class="top">
     <div class="bar">
-      <a class="brand" href="/knology-news/" aria-label="资讯汇览首页">
-        <svg class="logo" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-          <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee" /><stop offset="1" stop-color="#a78bfa" /></linearGradient></defs>
-          <rect x="2" y="2" width="20" height="20" rx="6" fill="none" stroke="url(#lg)" stroke-width="2" />
-          <path d="M7 15.5l3-4 3 2.5 4-6" fill="none" stroke="url(#lg)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
+      <a class="brand" href="/knology-news/">
         <span class="brand-text">资讯汇览</span>
       </a>
       <nav class="seg primary-tabs" role="tablist" aria-label="版块">
@@ -26,7 +20,7 @@
         <button type="button" role="tab" data-mega="github" aria-selected="false" aria-controls="panel-main">GitHub</button>
       </nav>
       <span class="spacer"></span>
-      <span class="stat-line"><span class="live-dot" aria-hidden="true"></span><span id="statLine"></span></span>
+      <span class="stat-line" id="statLine"></span>
       <span class="user-badge" id="userBadge" hidden></span>
       <a class="btn" id="navLogin" href="/knology-news/login">登录</a>
       <button type="button" class="btn" id="btnLogout" hidden>退出</button>
@@ -39,13 +33,6 @@
       <div class="chips" id="subSourceTabs" role="tablist" aria-labelledby="filterTitle"></div>
     </div>
   </header>
-
-  <section class="hud" aria-label="数据概况">
-    <div class="hud-item"><span class="hud-k">收录资讯</span><span class="hud-v" id="hudTotal">—</span></div>
-    <div class="hud-item"><span class="hud-k">在线信源</span><span class="hud-v" id="hudSources">—</span></div>
-    <div class="hud-item"><span class="hud-k">当前列表</span><span class="hud-v" id="hudList">—</span></div>
-    <div class="hud-item"><span class="hud-k">最近更新</span><span class="hud-v" id="hudUpdated">—</span></div>
-  </section>
 
   <main class="content" id="panel-main" role="tabpanel" aria-labelledby="panelHeading">
     <div class="content-head">

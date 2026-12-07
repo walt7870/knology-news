@@ -6,31 +6,17 @@
 }
 
 .auth-card {
-  position: relative;
   padding: 28px 24px 24px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--panel);
-  box-shadow: 0 20px 60px rgba(2, 8, 23, 0.6), 0 0 40px rgba(34, 211, 238, 0.08);
-  overflow: hidden;
-}
-
-.auth-card::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
-  background: var(--grad);
+  background: var(--surface);
 }
 
 .auth-title {
   margin: 0;
   font-size: 22px;
   font-weight: 700;
-  background: linear-gradient(90deg, #e6edf7, #a5f3fc 60%, #c4b5fd);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+
 }
 
 .auth-sub {
@@ -63,15 +49,15 @@
   padding: 0 12px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
-  background: rgba(6, 10, 20, 0.6);
+  background: var(--bg);
   color: var(--text);
   font: 15px var(--font);
 }
 
 .field input:focus {
   outline: none;
-  border-color: var(--cyan);
-  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.18);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .form-err {
@@ -84,20 +70,24 @@
 .btn.primary {
   width: 100%;
   height: 40px;
-  border: 0;
-  background: var(--grad);
-  color: #04111f;
-  font-weight: 700;
-  box-shadow: 0 0 22px rgba(34, 211, 238, 0.3);
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
 }
 
 .btn.primary:disabled {
-  opacity: 0.55;
-  color: #04111f;
+  opacity: 0.6;
+  color: #fff;
 }
 
 .fineprint {
   margin: 16px 0 0;
   color: var(--faint);
   font-size: 13px;
+}
+
+.btn.primary:hover {
+  color: #fff;
+  opacity: 0.92;
 }
