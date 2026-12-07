@@ -4,46 +4,53 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="description" content="登录或注册资讯汇览账号" />
-  <title>账号 · 资讯汇览</title>
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#060a14" />
+  <title>登录 · 资讯汇览</title>
+  <link rel="stylesheet" href="/knology-news/assets/css/app.css" />
   <link rel="stylesheet" href="/knology-news/assets/css/login.css" />
 </head>
 <body>
-  <main class="auth-shell">
-    <section class="intro">
-      <div>
-        <div class="brand-mark">Tech Pulse</div>
-        <h1>资讯汇览账号</h1>
-        <p>注册一个本地账号，用于保存会话并进入你的新闻工作台。已有账号可直接登录。</p>
-      </div>
-      <div class="intro-footer" aria-hidden="true">
-        <span class="pill">国内资讯</span>
-        <span class="pill">国际信源</span>
-        <span class="pill">GitHub 趋势</span>
-      </div>
-    </section>
+  <header class="top">
+    <div class="bar">
+      <a class="brand" href="/knology-news/" id="linkHome" aria-label="资讯汇览首页">
+        <svg class="logo" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee" /><stop offset="1" stop-color="#a78bfa" /></linearGradient></defs>
+          <rect x="2" y="2" width="20" height="20" rx="6" fill="none" stroke="url(#lg)" stroke-width="2" />
+          <path d="M7 15.5l3-4 3 2.5 4-6" fill="none" stroke="url(#lg)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span class="brand-text">资讯汇览</span>
+      </a>
+      <span class="spacer"></span>
+      <a class="btn" href="/knology-news/">返回资讯</a>
+    </div>
+  </header>
 
-    <section class="panel">
-      <div class="tabs" role="tablist" aria-label="账号操作">
-        <button type="button" id="tabLogin" aria-selected="true">登录</button>
-        <button type="button" id="tabRegister" aria-selected="false">注册</button>
-      </div>
+  <main class="auth">
+    <div class="auth-card">
+    <h1 class="auth-title">资讯汇览账号</h1>
+    <p class="auth-sub">浏览资讯不需要登录；账号用于在页面上识别你。</p>
 
-      <form id="authForm" novalidate>
-        <div class="field">
-          <label for="username">用户名</label>
-          <input id="username" name="username" type="text" autocomplete="username" placeholder="3-32 位字母、数字或符号" required />
-        </div>
-        <div class="field">
-          <label for="password">密码</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="至少 8 位" required />
-        </div>
-        <p id="formErr" class="error" role="alert"></p>
-        <button type="submit" class="submit" id="btnSubmit">登录</button>
-      </form>
+    <div class="seg auth-tabs" role="tablist" aria-label="账号操作">
+      <button type="button" role="tab" id="tabLogin" aria-selected="true">登录</button>
+      <button type="button" role="tab" id="tabRegister" aria-selected="false">注册</button>
+    </div>
 
-      <p class="fineprint" id="modeHint">也兼容旧口令模式：留空用户名，仅输入服务器配置的 LOGIN_PASSWORD。</p>
-      <a class="home-link" id="linkHome" href="#">返回首页</a>
-    </section>
+    <form id="authForm" novalidate>
+      <label class="field">
+        <span>用户名</span>
+        <input id="username" name="username" type="text" autocomplete="username" maxlength="32" placeholder="3-32 位字母、数字、_ . -" required />
+      </label>
+      <label class="field">
+        <span>密码</span>
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder="至少 8 位" required />
+      </label>
+      <p id="formErr" class="form-err" role="alert"></p>
+      <button type="submit" class="btn primary" id="btnSubmit">登录</button>
+    </form>
+
+    <p class="fineprint" id="modeHint" hidden></p>
+    </div>
   </main>
 
   <script src="/knology-news/assets/js/login.js" defer></script>

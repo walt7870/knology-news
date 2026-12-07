@@ -77,11 +77,44 @@ function safeUrl(u) {
 }
 
 function showInfo(t) {
-  $("msg").innerHTML = '<p class="state-msg" role="status">' + esc(t) + "</p>";
+  $("msg").innerHTML = '<p class="notice" role="status">' + esc(t) + "</p>";
 }
 
-function showErr(t) {
-  $("msg").innerHTML = '<p class="state-msg err" role="alert">' + esc(t) + "</p>";
+// 错误常驻显示；传入 retry 时给出「重试」按钮
+function showErr(t, retry) {
+  $("msg").innerHTML =
+    '<div class="notice err" role="alert"><span>' + esc(t) + "</span>" +
+    (retry ? '<button type="button" class="btn" id="btnRetry">重试</button>' : "") + "</div>";
+  if (retry) $("btnRetry").addEventListener("click", () => { clearMsg(); retry(); });
+}
+
+// 时间都按北京时间显示（接口给的 *_display 已是 Asia/Shanghai）
+const SH_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
+
+function itemTime(it) {
+  return it.published_at_display || it.fetched_at_display || "";
+}
+
+function dayLabel(disp) {
+  if (!disp) return "时间未知";
+  const day = disp.slice(0, 10);
+  const today = SH_DAY.format(new Date());
+  const yesterday = SH_DAY.format(new Date(Date.now() - 86400000));
+  const md = Number(day.slice(5, 7)) + "月" + Number(day.slice(8, 10)) + "日";
+  if (day === today) return "今天 · " + md;
+  if (day === yesterday) return "昨天 · " + md;
+  return md;
+}
+
+function relTime(disp) {
+  if (!disp) return "";
+  const t = Date.parse(disp.replace(" ", "T") + ":00+08:00");
+  if (Number.isNaN(t)) return "";
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return "刚刚";
+  if (m < 60) return m + " 分钟前";
+  if (m < 1440) return Math.floor(m / 60) + " 小时前";
+  return Math.floor(m / 1440) + " 天前";
 }
 
 function clearMsg() {
@@ -145,6 +178,21 @@ function selectedSourceLabel() {
   return found ? found.label : "全部信源";
 }
 
+// 每个信源固定一个色相，同一信源在标签和胶囊上颜色一致（CSSOM 设置变量，不违反 CSP）
+const HUES = [190, 265, 325, 150, 35, 215, 290, 5, 170, 240, 50, 120, 345, 200, 275, 95];
+const sourceHue = new Map();
+function hueOf(key) {
+  if (sourceHue.has(key)) return sourceHue.get(key);
+  let h = 0;
+  for (const c of String(key || "")) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return HUES[h % HUES.length];
+}
+
+function setHud(id, text) {
+  const el = $(id);
+  if (el) el.textContent = text;
+}
+
 function updateHead() {
   const section = megaTab === "domestic" ? "国内资讯" : megaTab === "international" ? "国际资讯" : "GitHub 趋势";
   $("sectionKicker").textContent = section;
@@ -186,18 +234,26 @@ function addSourceTab(id, label) {
   const b = document.createElement("button");
   b.type = "button";
   b.setAttribute("role", "tab");
-  b.textContent = label;
+  if (id) {
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    dot.style.setProperty("--h", hueOf(id));
+    b.appendChild(dot);
+  }
+  b.appendChild(document.createTextNode(label));
   b.dataset.sourceId = id;
   b.setAttribute("aria-selected", sourceId === id ? "true" : "false");
-  b.addEventListener("click", () => {
-    sourceId = id;
-    syncTabState();
-    updateHead();
-    renderCurrentView();
-    loadNewsPage(true);
-    pushHash();
-  });
+  b.addEventListener("click", () => selectSource(id));
   $("subSourceTabs").appendChild(b);
+}
+
+function selectSource(id) {
+  sourceId = id;
+  syncTabState();
+  updateHead();
+  renderCurrentView();
+  loadNewsPage(true);
+  pushHash();
 }
 
 function syncTabState() {
@@ -205,7 +261,10 @@ function syncTabState() {
     btn.setAttribute("aria-selected", btn.dataset.mega === megaTab ? "true" : "false");
   });
   document.querySelectorAll("[data-source-id]").forEach((btn) => {
-    btn.setAttribute("aria-selected", (btn.dataset.sourceId || "") === sourceId ? "true" : "false");
+    const on = (btn.dataset.sourceId || "") === sourceId;
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+    // 窄屏胶囊横向滚动时，把选中的信源滚进视野
+    if (on && sourceId) btn.scrollIntoView({ block: "nearest", inline: "center" });
   });
   document.querySelectorAll("[data-gh-period]").forEach((btn) => {
     btn.setAttribute("aria-selected", btn.dataset.ghPeriod === githubPeriod ? "true" : "false");
@@ -214,7 +273,8 @@ function syncTabState() {
 
 function setLoading(message) {
   $("placeholder").style.display = "block";
-  $("placeholder").textContent = message || "加载中...";
+  $("placeholder").textContent = message || "加载中…";
+  $("resultMeta").textContent = "";
   $("listNews").hidden = true;
   $("wrapGh").hidden = true;
   $("pager").hidden = true;
@@ -227,28 +287,42 @@ function renderNewsList(state) {
   el.hidden = false;
   el.innerHTML = "";
 
-  $("resultMeta").textContent = state.total ? "已载入 " + state.items.length + " / " + state.total + " 条" : "";
+  $("resultMeta").textContent = state.total ? state.items.length + " / " + state.total + " 条" : "";
+  setHud("hudList", String(state.total || 0));
 
   if (!state.items.length) {
-    el.innerHTML = '<li><p class="state-msg">当前筛选下暂无内容</p></li>';
+    el.innerHTML =
+      '<li><p class="state-msg">' +
+      (sourceId ? "这个信源最近几天没有新内容。" : "暂时没有内容，稍后再来看看。") +
+      (sourceId ? ' <button type="button" class="btn" id="btnAllSources">看全部信源</button>' : "") +
+      "</p></li>";
+    if (sourceId) $("btnAllSources").addEventListener("click", () => selectSource(""));
   } else {
     const frag = document.createDocumentFragment();
+    let lastDay = null;
+    // 平均每天不到两条（如更新慢的博客）时不分组，时间列直接写日期，避免一条一个日期标题
+    const days = new Set(state.items.map((it) => itemTime(it).slice(0, 10))).size;
+    const grouped = state.items.length >= days * 2;
     state.items.forEach((it) => {
+      const disp = itemTime(it);
+      const label = dayLabel(disp);
+      if (grouped && label !== lastDay) {
+        const h = document.createElement("li");
+        h.className = "day";
+        h.textContent = label;
+        frag.appendChild(h);
+        lastDay = label;
+      }
       const li = document.createElement("li");
-      const time = it.published_at_display || it.fetched_at_display || "";
-      const source = it.source || it.source_id || "来源";
+      // 已选单个信源时不再逐行重复信源名
+      const source = sourceId ? "" : it.source || it.source_id || "";
       li.innerHTML =
-        '<a class="row-link" href="' +
-        esc(safeUrl(it.url)) +
-        '" target="_blank" rel="noopener noreferrer">' +
-        '<span class="row-title">' +
-        esc(it.title) +
-        "</span>" +
-        '<span class="row-meta"><span class="chip">' +
-        esc(source) +
-        "</span>" +
-        (time ? '<span class="time">' + esc(time) + "</span>" : "") +
-        "</span></a>";
+        '<a class="row-link" href="' + esc(safeUrl(it.url)) + '" target="_blank" rel="noopener noreferrer">' +
+        '<span class="time">' + esc(grouped ? disp.slice(11, 16) : disp.slice(5, 10)) + "</span>" +
+        '<span class="row-title">' + esc(it.title) + "</span>" +
+        '<span class="meta-line"><span class="src">' + esc(source) + "</span>" +
+        '<span class="ago">' + esc(relTime(disp)) + "</span></span></a>";
+      if (source) li.querySelector(".src").style.setProperty("--h", hueOf(it.source_id || source));
       frag.appendChild(li);
     });
     el.appendChild(frag);
@@ -256,7 +330,7 @@ function renderNewsList(state) {
 
   $("pager").hidden = !state.hasMore;
   $("btnMore").disabled = loadingMore;
-  $("btnMore").textContent = loadingMore ? "加载中..." : "加载更多";
+  $("btnMore").textContent = loadingMore ? "加载中…" : "加载更多";
 }
 
 function renderGithub(items) {
@@ -266,6 +340,7 @@ function renderGithub(items) {
   $("placeholder").style.display = "none";
   $("pager").hidden = true;
   $("resultMeta").textContent = items.length ? items.length + " 个仓库" : "";
+  setHud("hudList", String(items.length));
   el.innerHTML = "";
 
   const note = $("ghBatchNote");
@@ -275,7 +350,7 @@ function renderGithub(items) {
   note.hidden = !note.textContent;
 
   if (!items.length) {
-    el.innerHTML = '<li><p class="state-msg">本周期暂无数据，可先执行同步。</p></li>';
+    el.innerHTML = '<li><p class="state-msg">这个榜单暂时没有数据，下次定时更新后再来看看。</p></li>';
     return;
   }
 
@@ -292,9 +367,11 @@ function renderGithub(items) {
       "</a>" +
       (it.description ? '<p class="gh-desc">' + esc(it.description) + "</p>" : "") +
       '<div class="gh-meta">' +
-      (it.language ? "<span>" + esc(it.language) + "</span>" : "") +
-      (it.stars_today ? "<span>" + esc(it.stars_today) + "</span>" : "") +
+      (it.language ? '<span class="lang">' + esc(it.language) + "</span>" : "") +
+      (it.stars_today ? '<span class="stars">★ ' + esc(it.stars_today) + "</span>" : "") +
       "</div></div></div>";
+    const lang = li.querySelector(".lang");
+    if (lang) lang.style.setProperty("--h", hueOf(it.language));
     frag.appendChild(li);
   });
   el.appendChild(frag);
@@ -320,11 +397,22 @@ async function loadSourcesAndStats() {
   const ms = await rs.json();
   manifest.domestic = ms.domestic || [];
   manifest.international = ms.international || [];
+  setHud("hudSources", String(manifest.domestic.length + manifest.international.length));
+  // 按列表顺序分配色相，同一区内的信源颜色互不重复
+  [manifest.domestic, manifest.international].forEach((list) =>
+    list.forEach((src, i) => {
+      const hue = HUES[i % HUES.length];
+      sourceHue.set(src.id, hue);
+      if (src.label) sourceHue.set(src.label, hue);
+    })
+  );
 
   if (st.ok) {
     const s = await st.json();
-    const t = s.latest_github_batch_display ? " · GitHub " + s.latest_github_batch_display : "";
-    $("statLine").textContent = "收录 " + s.news_count + " 条" + t;
+    const t = s.latest_github_batch_display ? " · 更新于 " + s.latest_github_batch_display.slice(5) : "";
+    $("statLine").textContent = "共 " + s.news_count + " 条" + t;
+    setHud("hudTotal", String(s.news_count));
+    setHud("hudUpdated", s.latest_github_batch_display ? s.latest_github_batch_display.slice(5) : "—");
   }
 }
 
@@ -359,7 +447,9 @@ async function loadNewsPage(reset) {
     target.loaded = true;
     renderNewsList(target);
   } catch (e) {
-    showErr(e.message || String(e));
+    const page1 = nextPage === 1;
+    if (page1) $("placeholder").style.display = "none";
+    showErr(page1 ? "资讯没有加载出来，请检查网络后重试。" : "下一页没有加载出来。", () => loadNewsPage(page1));
   } finally {
     loadingMore = false;
     const latest = getNewsState();
@@ -381,7 +471,8 @@ async function loadGithubPeriod() {
     githubCache.set(githubPeriod, data.items || []);
     renderGithub(githubCache.get(githubPeriod));
   } catch (e) {
-    showErr(e.message || String(e));
+    $("placeholder").style.display = "none";
+    showErr("GitHub 趋势没有加载出来，请检查网络后重试。", loadGithubPeriod);
   }
 }
 
@@ -501,6 +592,7 @@ async function applySyncAvailability() {
     const r = await fetch(apiUrl("/api/auth/status"));
     const st = await r.json();
     $("btnSync").hidden = Boolean(st.sync_requires_token) && !localStorage.getItem("updateToken");
+    $("btnSync").title = "让服务器立即抓取一次最新内容";
   } catch {
     /* 拿不到状态时保持按钮，点击后由服务端判定 */
   }
@@ -518,7 +610,8 @@ async function init() {
     if (megaTab === "github") await loadGithubPeriod();
     else await loadNewsPage(true);
   } catch (e) {
-    showErr(e.message || String(e));
+    $("placeholder").style.display = "none";
+    showErr("页面没有加载出来，请检查网络后重试。", () => location.reload());
   }
   updateSyncButton();
   setInterval(updateSyncButton, 30000);
