@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 from html import unescape
 from urllib.parse import urlparse
 
@@ -13,6 +14,7 @@ from app.config import (
 )
 from app.repositories.db import upsert_news
 from app.rss_sources import RSS_FEEDS
+from app.services.time_display import parse_datetime_loose
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +52,15 @@ def _clean_html(text: str | None) -> str | None:
 
 
 def _parse_published(entry) -> str | None:
+    """优先保留源站原始时间串；本地解析不了时用 feedparser 已解析的 UTC 时间。"""
+    for key in ("published", "updated", "created"):
+        raw = getattr(entry, key, None)
+        if raw and parse_datetime_loose(str(raw)) is not None:
+            return str(raw)[:80]
+    for key in ("published_parsed", "updated_parsed", "created_parsed"):
+        st = getattr(entry, key, None)
+        if st:
+            return datetime(*st[:6], tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for key in ("published", "updated", "created"):
         raw = getattr(entry, key, None)
         if raw:
