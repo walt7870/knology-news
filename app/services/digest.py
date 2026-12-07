@@ -15,6 +15,7 @@ import hmac
 import json
 import logging
 import re
+import subprocess
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -26,8 +27,11 @@ from app.config import (
     FEISHU_APP_ID,
     FEISHU_APP_SECRET,
     FEISHU_CHAT_ID,
+    FEISHU_LARK_AS,
+    FEISHU_LARK_CHAT_ID,
     FEISHU_SECRET,
     FEISHU_WEBHOOK,
+    LARK_CLI,
     PUBLIC_URL,
 )
 from app.repositories.db import (
@@ -221,7 +225,27 @@ def _check(data: dict) -> None:
 
 
 def _configured() -> bool:
-    return bool(FEISHU_WEBHOOK or (FEISHU_APP_ID and FEISHU_APP_SECRET and FEISHU_CHAT_ID))
+    return bool(FEISHU_LARK_CHAT_ID or FEISHU_WEBHOOK or (FEISHU_APP_ID and FEISHU_APP_SECRET and FEISHU_CHAT_ID))
+
+
+def send_card_via_lark_cli(card: dict, day: str) -> None:
+    """用服务器上已登录的 lark-cli 发送；幂等键按日期，同一天重复调用不会重复发。"""
+    cmd = [
+        LARK_CLI, "im", "+messages-send",
+        "--chat-id", FEISHU_LARK_CHAT_ID,
+        "--as", FEISHU_LARK_AS,
+        "--msg-type", "interactive",
+        "--content", json.dumps(card, ensure_ascii=False),
+        "--idempotency-key", f"gh-digest-{day}",
+    ]
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    try:
+        data = json.loads(out.stdout)
+    except ValueError:
+        data = {}
+    if out.returncode != 0 or not data.get("ok"):
+        err = data.get("error") or (out.stderr or out.stdout)[-300:]
+        raise RuntimeError(f"lark-cli 发送失败: {err}")
 
 
 def send_card_as_app(card: dict) -> None:
@@ -243,7 +267,10 @@ def send_card_as_app(card: dict) -> None:
     _check(r.json())
 
 
-def send_card(card: dict) -> None:
+def send_card(card: dict, day: str = "") -> None:
+    if FEISHU_LARK_CHAT_ID:
+        send_card_via_lark_cli(card, day or datetime.now(SH).strftime("%Y-%m-%d"))
+        return
     if not FEISHU_WEBHOOK:
         send_card_as_app(card)
         return
@@ -262,7 +289,7 @@ def maybe_send_digest(force: bool = False, dry_run: bool = False) -> dict:
     day = now.strftime("%Y-%m-%d")
     if not dry_run:
         if not _configured():
-            return {"skipped": "飞书未配置（FEISHU_WEBHOOK 或 FEISHU_APP_ID/SECRET/CHAT_ID）"}
+            return {"skipped": "飞书未配置（FEISHU_LARK_CHAT_ID、FEISHU_WEBHOOK 或 FEISHU_APP_ID/SECRET/CHAT_ID）"}
         if not force and now.hour not in DIGEST_HOURS:
             return {"skipped": f"{now.hour} 点不在推送时段 {DIGEST_HOURS}"}
         if not force and digest_sent(day):
@@ -270,7 +297,7 @@ def maybe_send_digest(force: bool = False, dry_run: bool = False) -> dict:
     card, pushed = build_card(now)
     if dry_run:
         return {"dry_run": True, "card": card}
-    send_card(card)
+    send_card(card, day)
     mark_repos_pushed(pushed)
     record_digest(day, len(pushed))
     log.info("飞书日报已推送：%s 个仓库", len(pushed))

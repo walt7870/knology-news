@@ -137,6 +137,18 @@ class RepoGuideTests(unittest.TestCase):
         self.assertEqual(call.kwargs["json"]["receive_id"], "oc_1")
         self.assertEqual(call.kwargs["json"]["msg_type"], "interactive")
 
+    def test_send_via_lark_cli(self):
+        ok = MagicMock(returncode=0, stdout='{"ok": true}', stderr="")
+        bad = MagicMock(returncode=1, stdout='{"ok": false, "error": {"code": 230002}}', stderr="")
+        with patch.object(self.dg, "FEISHU_LARK_CHAT_ID", "oc_1"), \
+             patch.object(self.dg.subprocess, "run", side_effect=[ok, bad]) as run:
+            self.dg.send_card({"schema": "2.0"}, "2026-12-07")
+            cmd = run.call_args.args[0]
+            self.assertIn("oc_1", cmd)
+            self.assertEqual(cmd[cmd.index("--idempotency-key") + 1], "gh-digest-2026-12-07")
+            with self.assertRaises(RuntimeError):
+                self.dg.send_card({}, "2026-12-07")
+
     def test_skips_when_not_configured(self):
         with patch.object(self.rg, "AI_API_KEY", ""):
             self.assertIn("skipped", self.rg.run_repo_guides())

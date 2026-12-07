@@ -59,6 +59,10 @@ FEISHU_SECRET = os.environ.get("FEISHU_SECRET", "").strip()
 FEISHU_APP_ID = os.environ.get("FEISHU_APP_ID", "").strip()
 FEISHU_APP_SECRET = os.environ.get("FEISHU_APP_SECRET", "").strip()
 FEISHU_CHAT_ID = os.environ.get("FEISHU_CHAT_ID", "").strip()
+# 或者调用服务器上已授权的 lark-cli 发送（可用用户身份发到自己的会话）
+FEISHU_LARK_CHAT_ID = os.environ.get("FEISHU_LARK_CHAT_ID", "").strip()
+FEISHU_LARK_AS = os.environ.get("FEISHU_LARK_AS", "user").strip()
+LARK_CLI = os.environ.get("LARK_CLI", "lark-cli").strip()
 # 北京时间几点的那次定时更新后推送（逗号分隔），每天最多推一次
 DIGEST_HOURS = [int(h) for h in os.environ.get("DIGEST_HOURS", "7").split(",") if h.strip()]
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://www.niuwancheng.cn/knology-news/").strip()
