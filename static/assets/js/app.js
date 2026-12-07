@@ -73,6 +73,10 @@ function safeUrl(u) {
   }
 }
 
+function showInfo(t) {
+  $("msg").innerHTML = '<p class="state-msg" role="status">' + esc(t) + "</p>";
+}
+
 function showErr(t) {
   $("msg").innerHTML = '<p class="state-msg err" role="alert">' + esc(t) + "</p>";
 }
@@ -479,6 +483,7 @@ $("btnSync").addEventListener("click", async () => {
     buildSubTabs();
     if (megaTab === "github") await loadGithubPeriod();
     else await loadNewsPage(true);
+    showInfo("已开始后台同步，约 3 分钟后刷新页面可看到最新内容。");
   } catch (e) {
     showErr(e.message || String(e));
   } finally {

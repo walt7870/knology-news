@@ -142,7 +142,7 @@ def _legacy_session_value() -> str:
 
 
 def _is_legacy_session(value: str) -> bool:
-    return bool(LOGIN_PASSWORD) and hmac.compare_digest(value, _legacy_session_value())
+    return bool(LOGIN_PASSWORD) and hmac.compare_digest(value.encode("utf-8"), _legacy_session_value().encode("utf-8"))
 
 
 def _public_user(user: dict) -> dict:
@@ -308,27 +308,33 @@ _update_lock = threading.Lock()
 _last_update_started = 0.0
 
 
-@router.post("/api/update")
+def _run_update_in_background() -> None:
+    try:
+        run_all()
+    except Exception:
+        log.exception("API update failed")
+    finally:
+        _update_lock.release()
+
+
+@router.post("/api/update", status_code=202)
 def api_update(x_update_token: str | None = Header(None, alias="X-Update-Token")):
-    """手动触发全量抓取。一次只跑一个；两次之间至少间隔 UPDATE_MIN_INTERVAL 秒。"""
+    """在后台触发全量抓取（约 2-3 分钟，超过 nginx 默认 60s 读超时，故不等待结果）。
+
+    一次只跑一个（409）；两次之间至少间隔 UPDATE_MIN_INTERVAL 秒（429）。
+    """
     global _last_update_started
-    if UPDATE_TOKEN and not hmac.compare_digest(x_update_token or "", UPDATE_TOKEN):
+    if UPDATE_TOKEN and not hmac.compare_digest((x_update_token or "").encode("utf-8"), UPDATE_TOKEN.encode("utf-8")):
         raise HTTPException(401, "invalid or missing X-Update-Token")
     if not _update_lock.acquire(blocking=False):
         raise HTTPException(409, "update already running")
-    try:
-        wait = int(_last_update_started + UPDATE_MIN_INTERVAL - time.monotonic())
-        if _last_update_started and wait > 0:
-            raise HTTPException(429, "update ran recently", headers={"Retry-After": str(wait)})
-        _last_update_started = time.monotonic()
-        try:
-            result = run_all()
-        except Exception as e:
-            log.exception("API update failed")
-            raise HTTPException(500, "update failed") from e
-        return {"ok": True, "result": result}
-    finally:
+    wait = int(_last_update_started + UPDATE_MIN_INTERVAL - time.monotonic())
+    if _last_update_started and wait > 0:
         _update_lock.release()
+        raise HTTPException(429, "update ran recently", headers={"Retry-After": str(wait)})
+    _last_update_started = time.monotonic()
+    threading.Thread(target=_run_update_in_background, name="knology-update", daemon=True).start()
+    return {"ok": True, "started": True}
 
 
 def _read_static_html(name: str) -> str:
