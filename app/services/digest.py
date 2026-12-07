@@ -140,7 +140,7 @@ def build_card(now: datetime) -> tuple[dict, list[str]]:
         month_rows.append((r, guides.get(key, {})))
         pushed.append(key)
 
-    def assemble(detail: bool) -> dict:
+    def assemble(detail_day: bool, detail_month: bool) -> dict:
         elements: list[dict] = []
         if day_rows:
             top_r, top_g = max(day_rows, key=lambda x: _num(x[0].get("stars_today")))
@@ -165,10 +165,10 @@ def build_card(now: datetime) -> tuple[dict, list[str]]:
                 }
             )
             elements.append(_section("日榜 · 点开看怎么用"))
-            elements += [_panel(r, g, f"{r['rank']}. ", "今日", detail) for r, g in day_rows]
+            elements += [_panel(r, g, f"{r['rank']}. ", "今日", detail_day) for r, g in day_rows]
         if month_rows:
             elements.append(_section("月榜新上榜"))
-            elements += [_panel(r, g, "", "本月", detail) for r, g in month_rows]
+            elements += [_panel(r, g, "", "本月", detail_month) for r, g in month_rows]
         elements.append(
             {
                 "tag": "button",
@@ -206,9 +206,11 @@ def build_card(now: datetime) -> tuple[dict, list[str]]:
             },
         }
 
-    card = assemble(detail=True)
-    if len(json.dumps(card, ensure_ascii=False).encode()) > CARD_MAX_BYTES:
-        card = assemble(detail=False)  # 超长时只保留一句话和「适合」，详细用法看网站
+    # 超长时先收起月榜的详细用法，再收起日榜的；收起后仍有一句话和「适合」，详细用法看网站
+    for detail in ((True, True), (True, False), (False, False)):
+        card = assemble(*detail)
+        if len(json.dumps(card, ensure_ascii=False).encode()) <= CARD_MAX_BYTES:
+            break
     return card, pushed
 
 
