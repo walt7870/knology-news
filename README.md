@@ -91,9 +91,9 @@ dep.sh                    # SSH / rsync 发布入口
 
 量子位官方 RSS 若被 CDN 拦截，会自动用 `QBITAI_API_URL` 指向的 WordPress REST API 补齐。
 
-默认国内信源包括量子位、36氪、雷锋网、IT之家、爱范儿、钛媒体、少数派、InfoQ 中文、阮一峰周刊、Phodal、小众软件、极客公园、数英、美团技术团队、酷壳、云风的 BLOG、DBA Notes、HelloGitHub、开源中国。列表接口只会返回当前启用信源的数据，已移除信源的历史数据不会在页面中呈现。
+默认国内信源包括量子位、36氪、雷锋网、IT之家、爱范儿、钛媒体、少数派、InfoQ 中文、阮一峰周刊、Phodal、小众软件、极客公园、美团技术团队、云风的 BLOG、HelloGitHub、开源中国。列表接口只会返回当前启用信源的数据，已移除信源的历史数据不会在页面中呈现。
 
-默认国际信源按“主流科技媒体 + 权威 AI/芯片官方来源 + 热门开发者/AI 资讯”维护，当前包括 OpenAI、Microsoft AI、NVIDIA AI、MIT Technology Review、WIRED、TechCrunch AI、VentureBeat AI、The Decoder、IEEE Spectrum、Ars Technica、Techmeme、The New Stack、InfoWorld、SD Times、Stack Overflow Blog、Slashdot、The Verge。当前生产网络持续不可抓取的来源不放入默认清单。
+默认国际信源按“主流科技媒体 + 权威 AI/芯片官方来源 + 热门开发者/AI 资讯”维护，当前包括 OpenAI、Microsoft AI、NVIDIA AI、MIT Technology Review、WIRED、TechCrunch AI、VentureBeat AI、The Decoder、IEEE Spectrum、Ars Technica、Techmeme、The New Stack、InfoWorld、Stack Overflow Blog、Slashdot、The Verge。当前生产网络持续不可抓取的来源不放入默认清单。
 
 ### 抓取诊断
 
@@ -103,7 +103,7 @@ python scripts/check_sources.py --only qbitai dbanotes
 python -m unittest discover -s tests -v
 ```
 
-诊断脚本只读请求源站并输出 HTTP 状态、最终地址和有效条目数，不写数据库。应同时在本机和生产网络运行，再结合定时任务日志判断；单次超时或 429 不代表源站失效。备用 RSS 地址会在主地址请求失败、返回 HTML 或没有有效条目时继续尝试。2026-10-03 的清理依据见 [信源诊断记录](docs/source-audit-2026-10-03.md)。
+诊断脚本只读请求源站并输出 HTTP 状态、最终地址和有效条目数，不写数据库。应同时在本机和生产网络运行，再结合定时任务日志判断；单次超时或 429 不代表源站失效。备用 RSS 地址会在主地址请求失败、返回 HTML 或没有有效条目时继续尝试。清理依据见 [2026-10-03 信源诊断记录](docs/source-audit-2026-10-03.md) 和 [2026-12-07 复查](docs/source-audit-2026-12-07.md)。
 
 ## 说明
 

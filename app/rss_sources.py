@@ -92,13 +92,6 @@ RSS_FEEDS: list[FeedEntry] = [
         "max_items": 24,
     },
     {
-        "id": "digitaling",
-        "label": "数英",
-        "region": "domestic",
-        "url": "https://www.digitaling.com/rss",
-        "max_items": 20,
-    },
-    {
         "id": "meituan_tech",
         "label": "美团技术团队",
         "region": "domestic",
@@ -106,24 +99,10 @@ RSS_FEEDS: list[FeedEntry] = [
         "max_items": 20,
     },
     {
-        "id": "coolshell",
-        "label": "酷壳",
-        "region": "domestic",
-        "url": "https://coolshell.cn/feed",
-        "max_items": 12,
-    },
-    {
         "id": "codingnow",
         "label": "云风的 BLOG",
         "region": "domestic",
         "url": "https://blog.codingnow.com/atom.xml",
-        "max_items": 12,
-    },
-    {
-        "id": "dbanotes",
-        "label": "DBA Notes",
-        "region": "domestic",
-        "url": "https://dbanotes.net/feed",
         "max_items": 12,
     },
     {
@@ -216,13 +195,6 @@ RSS_FEEDS: list[FeedEntry] = [
         "label": "InfoWorld",
         "region": "international",
         "url": "https://www.infoworld.com/feed/",
-        "max_items": 20,
-    },
-    {
-        "id": "sd_times",
-        "label": "SD Times",
-        "region": "international",
-        "url": "https://sdtimes.com/feed/",
         "max_items": 20,
     },
     {
