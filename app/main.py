@@ -5,6 +5,7 @@ import hmac
 import re
 import secrets
 import threading
+from collections import defaultdict, deque
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -13,7 +14,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from fastapi import APIRouter, Cookie, FastAPI, Header, HTTPException, Query
+from fastapi import APIRouter, Cookie, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -64,9 +65,10 @@ app = FastAPI(
 )
 app.add_middleware(
     CORSMiddleware,
+    # 只读资讯接口允许跨站读取；写操作与登录不开放跨站
     allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET"],
+    allow_credentials=False,
 )
 
 STATIC_DIR = BASE_DIR / "static"
@@ -154,7 +156,60 @@ def _public_user(user: dict) -> dict:
     }
 
 
-def _issue_session_response(user: dict) -> JSONResponse:
+class _RateLimiter:
+    """进程内滑动窗口限流（单 worker 部署足够；多 worker 需换成共享存储）。"""
+
+    def __init__(self, limit: int, window_seconds: int) -> None:
+        self.limit = limit
+        self.window = window_seconds
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check(self, key: str) -> int:
+        """未超限返回 0 并记一次；超限返回需等待的秒数。"""
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits[key]
+            while q and q[0] <= now - self.window:
+                q.popleft()
+            if len(q) >= self.limit:
+                return max(1, int(q[0] + self.window - now))
+            q.append(now)
+            if len(self._hits) > 10_000:
+                for k in [k for k, v in self._hits.items() if not v]:
+                    del self._hits[k]
+            return 0
+
+
+_login_limiter = _RateLimiter(limit=10, window_seconds=300)
+_register_limiter = _RateLimiter(limit=5, window_seconds=3600)
+_TRUSTED_PROXIES = {"127.0.0.1", "::1"}
+
+
+def _client_ip(request: Request) -> str:
+    """仅当请求来自本机反代时才信任 X-Real-IP（nginx 用 $remote_addr 覆盖，客户端无法伪造）。"""
+    peer = request.client.host if request.client else ""
+    if peer in _TRUSTED_PROXIES:
+        real = request.headers.get("x-real-ip", "").strip()
+        if real:
+            return real
+    return peer or "unknown"
+
+
+def _enforce(limiter: _RateLimiter, request: Request) -> None:
+    wait = limiter.check(_client_ip(request))
+    if wait:
+        raise HTTPException(429, "too many attempts", headers={"Retry-After": str(wait)})
+
+
+def _is_https(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    peer = request.client.host if request.client else ""
+    return peer in _TRUSTED_PROXIES and request.headers.get("x-forwarded-proto", "") == "https"
+
+
+def _issue_session_response(user: dict, secure: bool) -> JSONResponse:
     prune_expired_sessions()
     token = secrets.token_urlsafe(32)
     expires_at = _utc_now_dt() + timedelta(seconds=SESSION_MAX_AGE)
@@ -166,6 +221,7 @@ def _issue_session_response(user: dict) -> JSONResponse:
         token,
         max_age=SESSION_MAX_AGE,
         httponly=True,
+        secure=secure,
         samesite="lax",
         path=URL_PREFIX,
     )
@@ -183,6 +239,7 @@ def api_auth_status():
         "login_enabled": True,
         "register_enabled": True,
         "legacy_password_enabled": bool(LOGIN_PASSWORD),
+        "sync_requires_token": bool(UPDATE_TOKEN),
     }
 
 
@@ -199,7 +256,8 @@ def api_auth_me(knology_session: str | None = Cookie(None, alias=SESSION_COOKIE)
 
 
 @router.post("/api/auth/register")
-def api_auth_register(body: RegisterBody):
+def api_auth_register(body: RegisterBody, request: Request):
+    _enforce(_register_limiter, request)
     username = body.username.strip()
     password = body.password
     if not USERNAME_RE.fullmatch(username):
@@ -210,18 +268,19 @@ def api_auth_register(body: RegisterBody):
         user = create_user(username, _hash_password(password))
     except ValueError:
         raise HTTPException(409, "username already exists") from None
-    return _issue_session_response(user)
+    return _issue_session_response(user, _is_https(request))
 
 
 @router.post("/api/auth/login")
-def api_auth_login(body: LoginBody):
+def api_auth_login(body: LoginBody, request: Request):
+    _enforce(_login_limiter, request)
     username = body.username.strip()
     password = body.password
     if username:
         user = find_user_by_username(username)
         if not user or not _verify_password(password, user["password_hash"]):
             raise HTTPException(401, "invalid username or password")
-        return _issue_session_response(user)
+        return _issue_session_response(user, _is_https(request))
 
     if LOGIN_PASSWORD and hmac.compare_digest(password.encode("utf-8"), LOGIN_PASSWORD.encode("utf-8")):
         r = JSONResponse({"ok": True, "user": {"id": 0, "username": "legacy"}})
@@ -230,6 +289,7 @@ def api_auth_login(body: LoginBody):
             _legacy_session_value(),
             max_age=SESSION_MAX_AGE,
             httponly=True,
+            secure=_is_https(request),
             samesite="lax",
             path=URL_PREFIX,
         )

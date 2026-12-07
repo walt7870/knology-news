@@ -6,6 +6,7 @@ REMOTE_DIR="${REMOTE_DIR:-/opt/demo/knology_news}"
 SERVICE_NAME="${SERVICE_NAME:-knology-news.service}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8882/knology-news/api/health}"
 BACKUP_DIR="${BACKUP_DIR:-${REMOTE_DIR%/}_backups}"
+KEEP_BACKUPS="${KEEP_BACKUPS:-5}"  # 每类快照保留最近几份，其余删除
 
 # 复用同一条 SSH 连接：部分服务器会拒绝短时间内的多次新连接，中途断开会留下半部署状态。
 CONTROL_DIR="$(mktemp -d /tmp/kn-dep.XXXXXX)"  # 短路径：macOS 套接字路径上限 104 字节
@@ -26,7 +27,10 @@ ssh "${REMOTE_HOST}" "set -e; mkdir -p '${BACKUP_DIR}'; \
   if [ -f '${REMOTE_DIR}/data.db' ]; then \
     ${REMOTE_DIR}/.venv/bin/python -c \"import sqlite3,sys; s=sqlite3.connect(sys.argv[1]); d=sqlite3.connect(sys.argv[2]); s.backup(d)\" \
       '${REMOTE_DIR}/data.db' '${BACKUP_DIR}'/data-\$ts.db; \
-  fi"
+  fi; \
+  cd '${BACKUP_DIR}' && for pat in 'knology_news-2*.tar.gz' 'data-2*.db'; do \
+    ls -1t \$pat 2>/dev/null | tail -n +\$((${KEEP_BACKUPS}+1)) | xargs -r rm -f --; \
+  done"
 
 echo "==> Sync project files"
 rsync -az --delete \

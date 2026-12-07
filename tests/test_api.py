@@ -51,6 +51,31 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.client.post("/knology-news/api/update", headers={"X-Update-Token": "s3cret"}).status_code, 202)
             self._wait_idle()
 
+    def test_login_is_rate_limited_per_client(self):
+        body = {"username": "nobody", "password": "wrong-password"}
+        codes = [self.client.post("/knology-news/api/auth/login", json=body).status_code for _ in range(11)]
+        self.assertEqual(codes[:10], [401] * 10)
+        self.assertEqual(codes[10], 429)
+
+    def test_real_ip_header_only_trusted_from_local_proxy(self):
+        from starlette.requests import Request
+
+        def req(peer, real):
+            return Request({"type": "http", "client": (peer, 1), "headers": [(b"x-real-ip", real.encode())]})
+
+        self.assertEqual(self.main._client_ip(req("127.0.0.1", "203.0.113.9")), "203.0.113.9")
+        self.assertEqual(self.main._client_ip(req("198.51.100.7", "203.0.113.9")), "198.51.100.7")
+
+    def test_session_cookie_secure_behind_https_proxy(self):
+        body = {"username": "alice_01", "password": "correct-horse"}
+        r = self.client.post("/knology-news/api/auth/register", json=body)
+        self.assertNotIn("secure", r.headers["set-cookie"].lower())
+        self.main._register_limiter._hits.clear()
+        with patch.object(self.main, "_TRUSTED_PROXIES", {"testclient"}):
+            r = self.client.post("/knology-news/api/auth/login", json=body, headers={"X-Forwarded-Proto": "https"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("secure", r.headers["set-cookie"].lower())
+
     def test_news_endpoint(self):
         r = self.client.get("/knology-news/api/news?region=domestic")
         self.assertEqual(r.status_code, 200)

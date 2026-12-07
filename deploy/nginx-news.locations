@@ -1,0 +1,55 @@
+# 资讯汇览：静态页与资源由 OpenResty/nginx 直接提供，其余转给 FastAPI（127.0.0.1:8882）。
+# 生产路径 /usr/local/openresty/nginx/conf/news.locations，由主配置 server 块 include。
+# 注意：location 内只要写了 add_header，就不再继承外层的 add_header，所以每个 location 都写全。
+location = /tech-news {
+    return 301 /knology-news/;
+}
+location ^~ /tech-news/ {
+    return 301 /knology-news/;
+}
+location = /knology-news {
+    return 301 /knology-news/;
+}
+location = /knology-news/ {
+    root /opt/demo/knology_news/static;
+    try_files /index.html =404;
+    default_type text/html;
+    charset utf-8;
+    add_header Cache-Control "no-cache" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+}
+location = /knology-news/login {
+    alias /opt/demo/knology_news/static/login.html;
+    default_type text/html;
+    charset utf-8;
+    add_header Cache-Control "no-cache" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+}
+location ^~ /knology-news/assets/ {
+    alias /opt/demo/knology_news/static/assets/;
+    autoindex off;
+    add_header Cache-Control "no-cache" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options SAMEORIGIN always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+}
+location /knology-news/ {
+    proxy_pass http://127.0.0.1:8882/knology-news/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options SAMEORIGIN always;
+}

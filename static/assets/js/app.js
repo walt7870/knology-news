@@ -1,3 +1,6 @@
+// 与 nginx 子路径、app/config.py 的 URL_PREFIX 一致
+const APP_PREFIX = "/knology-news";
+
 const $ = (id) => document.getElementById(id);
 
 const PAGE_SIZE = 36;
@@ -24,13 +27,13 @@ let githubPeriod = "daily";
 let loadingMore = false;
 
 function apiUrl(path) {
-  const base = (window.__APP_PREFIX__ || "").replace(/\/$/, "");
+  const base = APP_PREFIX;
   const p = path.startsWith("/") ? path : "/" + path;
   return base ? base + p : p;
 }
 
 function setAssetLinks() {
-  const base = (window.__APP_PREFIX__ || "").replace(/\/$/, "");
+  const base = APP_PREFIX;
   const login = $("navLogin");
   if (login) login.href = (base || "") + "/login";
 }
@@ -492,9 +495,21 @@ $("btnSync").addEventListener("click", async () => {
   }
 });
 
+// 服务器要求同步口令时，没有保存口令的访客看不到同步按钮（定时任务仍会自动更新）。
+async function applySyncAvailability() {
+  try {
+    const r = await fetch(apiUrl("/api/auth/status"));
+    const st = await r.json();
+    $("btnSync").hidden = Boolean(st.sync_requires_token) && !localStorage.getItem("updateToken");
+  } catch {
+    /* 拿不到状态时保持按钮，点击后由服务端判定 */
+  }
+}
+
 async function init() {
   setAssetLinks();
   loadAuthState();
+  applySyncAvailability();
   try {
     await loadSourcesAndStats();
     normalizeStateFromHash();

@@ -1,5 +1,7 @@
 # 资讯汇览（knology-news）— 科技 / AI 资讯与 GitHub 趋势
 
+线上地址：<https://www.niuwancheng.cn/knology-news/>
+
 定时从 RSS 拉取 **国内**、**国际（英文为主）** 资讯，并解析 **GitHub Trending 多周期榜单**，写入 **SQLite**（默认保留 **5** 天）。前端为单页：主标签 **国内 / 国际 / GitHub 趋势**，国内与国际下按信源分子标签，并按页加载以避免一次性暴露全部保留期数据。信源清单维护在 **`app/rss_sources.py`** 的 `RSS_FEEDS`（增删改 id、label、region、url 即可）。
 
 ## 快速部署
@@ -19,7 +21,9 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 Python 版本需为 **3.10 或更新版本**。运行数据、用户信息、环境文件与虚拟环境均不提交到仓库，首次启动会自动初始化数据库。
 
-### nginx 反代示例
+### nginx 配置
+
+生产使用的完整配置见 [`deploy/nginx-news.locations`](deploy/nginx-news.locations)：静态页与资源由 nginx 直接提供并带安全响应头，其余转给本服务。最小反代示例：
 
 ```nginx
 location /knology-news/ {
@@ -41,7 +45,7 @@ location /knology-news/ {
 REMOTE_HOST=user@your-server ./dep.sh
 ```
 
-可用 `REMOTE_DIR`、`SERVICE_NAME`、`HEALTH_URL`、`BACKUP_DIR` 覆盖默认远端目录 `/opt/demo/knology_news`、服务 `knology-news.service`、内部健康地址与快照目录。同步使用 `--delete`，但会保留被排除的环境文件、数据库与虚拟环境。
+可用 `REMOTE_DIR`、`SERVICE_NAME`、`HEALTH_URL`、`BACKUP_DIR`、`KEEP_BACKUPS`（默认保留最近 5 份）覆盖默认远端目录 `/opt/demo/knology_news`、服务 `knology-news.service`、内部健康地址与快照目录。同步使用 `--delete`，但会保留被排除的环境文件、数据库与虚拟环境。
 
 ## 目录结构
 
@@ -111,10 +115,18 @@ python -m unittest discover -s tests -v
 
 ## 说明
 
-- 公开部署时建议设置 `UPDATE_TOKEN`；未设置时任何人都能点「同步」，只受 `UPDATE_MIN_INTERVAL` 限频。
+- 公开部署时建议设置 `UPDATE_TOKEN`：设置后页面对访客隐藏「同步」按钮，持有口令的人可以这样触发：`curl -X POST -H "X-Update-Token: <口令>" https://<域名>/knology-news/api/update`。
 - 列表按发布时间倒序（无发布时间时用链接中的日期或首次入库时间）；保留期按「最近一次仍出现在 RSS 中」计算，更新频率低的博客也不会被清空。
 - GitHub 页面结构可能变更，若解析失败请检查 `app/services/fetch_github.py` 中的选择器。
 - 请遵守各站点 robots / 使用条款；RSS 优先于整站爬取。
+
+## 安全措施
+
+- 服务只监听 `127.0.0.1`，由 nginx 对外；nginx 给页面与静态资源加 CSP（脚本、样式只允许同源，页面不含内联脚本和样式）、`X-Frame-Options`、`X-Content-Type-Options`、`Referrer-Policy`。
+- 登录每个来源 IP 5 分钟内最多 10 次，注册每小时最多 5 次，超出返回 429。来源 IP 只在请求来自本机反代时才取 `X-Real-IP`。
+- 会话 Cookie 为 `HttpOnly`、`SameSite=Lax`，HTTPS 下带 `Secure`；库里只存会话令牌的哈希，密码用 PBKDF2-SHA256。
+- 跨站只开放只读的 GET 接口；手动更新同一时间只跑一次，并有最短间隔。
+- 前端插入的第三方 RSS 标题和链接都转义，链接只放行 http(s)。
 
 ## 许可
 
