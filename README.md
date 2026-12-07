@@ -1,0 +1,112 @@
+# Tech Pulse — 科技 / AI 资讯与 GitHub 趋势
+
+定时从 RSS 拉取 **国内**、**国际（英文为主）** 资讯，并解析 **GitHub Trending 多周期榜单**，写入 **SQLite**（默认保留 **5** 天）。前端为单页：主标签 **国内 / 国际 / GitHub 趋势**，国内与国际下按信源分子标签，并按页加载以避免一次性暴露全部保留期数据。信源清单维护在 **`app/rss_sources.py`** 的 `RSS_FEEDS`（增删改 id、label、region、url 即可）。
+
+## 快速部署
+
+```bash
+cd technology_news
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env          # 按需编辑 UPDATE_TOKEN 等
+python update_data.py         # 首次拉取数据，生成 data.db
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+浏览器访问 `http://localhost:8000/knology-news/`（应用与前端使用固定子路径 `/knology-news`，与 nginx 一致）。登录页位于 `/knology-news/login`，支持用户名注册和登录，成功后设置 HttpOnly 会话 Cookie。`LOGIN_PASSWORD` 仅用于兼容旧口令登录；首页与资讯查询 API 公开访问。
+
+Python 版本需为 **3.10 或更新版本**。运行数据、用户信息、环境文件与虚拟环境均不提交到仓库，首次启动会自动初始化数据库。
+
+### nginx 反代示例
+
+```nginx
+location /knology-news/ {
+    proxy_pass http://127.0.0.1:8882/knology-news/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+本服务：`uvicorn main:app --host 127.0.0.1 --port 8882`。若需其它路径，请同步修改 `app/config.py` 中 `URL_PREFIX`、两个 HTML 页面及前端脚本中的路径配置。
+
+### SSH 发布
+
+`dep.sh` 使用 rsync 同步代码，安装依赖、检查 Python 编译、重启已有 systemd 服务，并在健康检查通过后校验和重载 nginx。服务器需预先配置 Python、systemd 服务和 nginx，脚本不会创建这些配置。
+
+```bash
+REMOTE_HOST=user@your-server ./dep.sh
+```
+
+可用 `REMOTE_DIR`、`SERVICE_NAME`、`HEALTH_URL` 覆盖默认远端目录 `/opt/demo/knology_news`、服务 `knology-news.service` 与内部健康地址。发布前保存服务器代码快照；同步使用 `--delete`，但会保留被排除的环境文件、数据库与虚拟环境。
+
+## 目录结构
+
+```text
+app/
+  main.py                 # FastAPI 路由与静态资源挂载
+  config.py               # 路径、保留期、GitHub/RSS 配置
+  rss_sources.py          # RSS 信源清单
+  repositories/db.py      # SQLite 初始化、迁移与查询
+  services/               # 抓取、更新时间格式化、更新编排
+static/
+  index.html
+  login.html
+  assets/css/app.css
+  assets/js/app.js
+main.py                   # 兼容 uvicorn main:app
+update_data.py            # 兼容 cron 入口
+dep.sh                    # SSH / rsync 发布入口
+```
+
+## 定时更新（cron 示例）
+
+每 30 分钟拉一次（按负载自行调整）：
+
+```cron
+*/30 * * * * cd /path/to/technology_news && .venv/bin/python update_data.py >> /var/log/tech_news.log 2>&1
+```
+
+## API
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/knology-news/api/health` | 健康检查 |
+| GET | `/knology-news/api/stats` | 库内条数、最新 GitHub 批次时间 |
+| GET | `/knology-news/api/sources` | 信源 id / 标签（供前端子标签），不含 RSS URL |
+| GET | `/knology-news/api/news?region=domestic\|international&page=1&page_size=36` | 分页资讯列表；可选 `source_id=<信源id>` 筛选单源；返回 `total` / `has_more` |
+| GET | `/knology-news/api/github/trending?period=daily` | 单周期榜单；`period` 可为 `daily` / `weekly` / `monthly` / `quarterly` / `yearly`；不传则保留旧版 `by_period` 全量返回 |
+| POST | `/knology-news/api/update` | 触发全量更新（若配置了 `UPDATE_TOKEN`，需头 `X-Update-Token`） |
+| GET | `/knology-news/api/auth/status` | 登录/注册开关状态；兼容旧 `LOGIN_PASSWORD` 口令模式 |
+| GET | `/knology-news/api/auth/me` | 当前会话用户 |
+| POST | `/knology-news/api/auth/register` | JSON `{"username":"…","password":"…"}`，注册成功后设置会话 Cookie |
+| POST | `/knology-news/api/auth/login` | JSON `{"username":"…","password":"…"}`，校验通过后设置会话 Cookie；留空 `username` 可兼容旧口令模式 |
+| POST | `/knology-news/api/auth/logout` | 清除会话 Cookie |
+
+## 自定义信源
+
+编辑 **`app/rss_sources.py`** 中 `RSS_FEEDS`：每条需含 `id`（英文标识）、`label`（界面显示）、`region`（`domestic` 或 `international`）、`url`（RSS 地址），可选 `max_items`。GitHub 趋势在更新脚本中会抓取 **日/周/月**（trending 页）及 **季/年**（Search API，可选 `GITHUB_TOKEN`）；基础 URL 见 **`app/config.py`** 中 `GITHUB_TRENDING_BASE`。
+
+量子位官方 RSS 若被 CDN 拦截，会自动用 `QBITAI_API_URL` 指向的 WordPress REST API 补齐。
+
+默认国内信源包括量子位、36氪、雷锋网、IT之家、爱范儿、钛媒体、少数派、InfoQ 中文、阮一峰周刊、Phodal、小众软件、极客公园、数英、美团技术团队、酷壳、云风的 BLOG、DBA Notes、HelloGitHub、开源中国。列表接口只会返回当前启用信源的数据，已移除信源的历史数据不会在页面中呈现。
+
+默认国际信源按“主流科技媒体 + 权威 AI/芯片官方来源 + 热门开发者/AI 资讯”维护，当前包括 OpenAI、Microsoft AI、NVIDIA AI、MIT Technology Review、WIRED、TechCrunch AI、VentureBeat AI、The Decoder、IEEE Spectrum、Ars Technica、Techmeme、The New Stack、InfoWorld、SD Times、Stack Overflow Blog、Slashdot、The Verge。当前生产网络持续不可抓取的来源不放入默认清单。
+
+### 抓取诊断
+
+```bash
+python scripts/check_sources.py
+python scripts/check_sources.py --only qbitai dbanotes
+python -m unittest discover -s tests -v
+```
+
+诊断脚本只读请求源站并输出 HTTP 状态、最终地址和有效条目数，不写数据库。应同时在本机和生产网络运行，再结合定时任务日志判断；单次超时或 429 不代表源站失效。备用 RSS 地址会在主地址请求失败、返回 HTML 或没有有效条目时继续尝试。2026-10-03 的清理依据见 [信源诊断记录](docs/source-audit-2026-10-03.md)。
+
+## 说明
+
+- 公开部署时请设置 `UPDATE_TOKEN`，保护会触发外部抓取和数据写入的更新接口。
+- GitHub 页面结构可能变更，若解析失败请检查 `app/services/fetch_github.py` 中的选择器。
+- 请遵守各站点 robots / 使用条款；RSS 优先于整站爬取。

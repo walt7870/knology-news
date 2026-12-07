@@ -1,0 +1,494 @@
+const $ = (id) => document.getElementById(id);
+
+const PAGE_SIZE = 36;
+const GH_PERIODS = ["daily", "weekly", "monthly", "quarterly", "yearly"];
+const GH_PERIOD_LABEL = {
+  daily: "日榜",
+  weekly: "周榜",
+  monthly: "月榜",
+  quarterly: "季度榜",
+  yearly: "年榜",
+};
+const GH_PERIOD_HINT = {
+  quarterly: "口径：近 90 天新建仓库，按总星标排序。",
+  yearly: "口径：近 365 天新建仓库，按总星标排序。",
+};
+
+const manifest = { domestic: [], international: [] };
+const newsCache = new Map();
+const githubCache = new Map();
+
+let megaTab = "domestic";
+let sourceId = "";
+let githubPeriod = "daily";
+let loadingMore = false;
+
+function apiUrl(path) {
+  const base = (window.__APP_PREFIX__ || "").replace(/\/$/, "");
+  const p = path.startsWith("/") ? path : "/" + path;
+  return base ? base + p : p;
+}
+
+function setAssetLinks() {
+  const base = (window.__APP_PREFIX__ || "").replace(/\/$/, "");
+  const login = $("navLogin");
+  if (login) login.href = (base || "") + "/login";
+}
+
+async function loadAuthState() {
+  const login = $("navLogin");
+  const logout = $("btnLogout");
+  const badge = $("userBadge");
+  try {
+    const r = await fetch(apiUrl("/api/auth/me"), { credentials: "same-origin" });
+    if (!r.ok) return;
+    const data = await r.json();
+    if (data.authenticated && data.user) {
+      badge.textContent = data.user.username;
+      badge.hidden = false;
+      login.hidden = true;
+      logout.hidden = false;
+    } else {
+      badge.hidden = true;
+      login.hidden = false;
+      logout.hidden = true;
+    }
+  } catch {
+    badge.hidden = true;
+  }
+}
+
+function esc(s) {
+  if (s == null) return "";
+  const d = document.createElement("div");
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+function showErr(t) {
+  $("msg").innerHTML = '<p class="state-msg err" role="alert">' + esc(t) + "</p>";
+}
+
+function clearMsg() {
+  $("msg").innerHTML = "";
+}
+
+function newsKey() {
+  return megaTab + ":" + (sourceId || "all");
+}
+
+function emptyNewsState() {
+  return { items: [], total: 0, page: 0, hasMore: true, loaded: false };
+}
+
+function getNewsState() {
+  const key = newsKey();
+  if (!newsCache.has(key)) newsCache.set(key, emptyNewsState());
+  return newsCache.get(key);
+}
+
+function parseHash() {
+  const h = (location.hash || "").replace(/^#/, "");
+  if (!h) return { mega: "domestic", source: "", ghPeriod: "daily" };
+  const i = h.indexOf(":");
+  const mega = i === -1 ? h : h.slice(0, i);
+  const rest = i === -1 ? "" : h.slice(i + 1);
+  if (mega === "github") {
+    return { mega, source: "", ghPeriod: GH_PERIODS.includes(rest) ? rest : "daily" };
+  }
+  if (mega === "domestic" || mega === "international") {
+    return { mega, source: rest || "", ghPeriod: "daily" };
+  }
+  return { mega: "domestic", source: "", ghPeriod: "daily" };
+}
+
+function normalizeStateFromHash() {
+  const parsed = parseHash();
+  megaTab = parsed.mega;
+  githubPeriod = parsed.mega === "github" ? parsed.ghPeriod : "daily";
+  sourceId = parsed.mega === "github" ? "" : parsed.source;
+  if (megaTab !== "github" && sourceId) {
+    const list = megaTab === "domestic" ? manifest.domestic : manifest.international;
+    if (!list.some((s) => s.id === sourceId)) sourceId = "";
+  }
+}
+
+function pushHash() {
+  if (!history.replaceState) return;
+  const base = window.location.pathname + window.location.search;
+  let frag = "#" + megaTab;
+  if (megaTab === "github" && githubPeriod !== "daily") frag += ":" + githubPeriod;
+  if (megaTab !== "github" && sourceId) frag += ":" + sourceId;
+  history.replaceState(null, "", base + frag);
+}
+
+function selectedSourceLabel() {
+  if (megaTab === "github") return GH_PERIOD_LABEL[githubPeriod] || "日榜";
+  if (!sourceId) return "全部信源";
+  const list = megaTab === "domestic" ? manifest.domestic : manifest.international;
+  const found = list.find((s) => s.id === sourceId);
+  return found ? found.label : "全部信源";
+}
+
+function updateHead() {
+  const section = megaTab === "domestic" ? "国内资讯" : megaTab === "international" ? "国际资讯" : "GitHub 趋势";
+  $("sectionKicker").textContent = section;
+  $("panelHeading").textContent = selectedSourceLabel();
+}
+
+function buildSubTabs() {
+  const el = $("subSourceTabs");
+  el.innerHTML = "";
+  $("filterTitle").textContent = megaTab === "github" ? "周期" : "信源";
+
+  if (megaTab === "github") {
+    GH_PERIODS.forEach((pid) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.textContent = GH_PERIOD_LABEL[pid] || pid;
+      b.dataset.ghPeriod = pid;
+      b.setAttribute("aria-selected", githubPeriod === pid ? "true" : "false");
+      b.addEventListener("click", () => {
+        githubPeriod = pid;
+        syncTabState();
+        updateHead();
+        renderCurrentView();
+        loadGithubPeriod();
+        pushHash();
+      });
+      el.appendChild(b);
+    });
+    return;
+  }
+
+  const list = megaTab === "domestic" ? manifest.domestic : manifest.international;
+  addSourceTab("", "全部");
+  list.forEach((s) => addSourceTab(s.id, s.label));
+}
+
+function addSourceTab(id, label) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.setAttribute("role", "tab");
+  b.textContent = label;
+  b.dataset.sourceId = id;
+  b.setAttribute("aria-selected", sourceId === id ? "true" : "false");
+  b.addEventListener("click", () => {
+    sourceId = id;
+    syncTabState();
+    updateHead();
+    renderCurrentView();
+    loadNewsPage(true);
+    pushHash();
+  });
+  $("subSourceTabs").appendChild(b);
+}
+
+function syncTabState() {
+  document.querySelectorAll(".primary-tabs [data-mega]").forEach((btn) => {
+    btn.setAttribute("aria-selected", btn.dataset.mega === megaTab ? "true" : "false");
+  });
+  document.querySelectorAll("[data-source-id]").forEach((btn) => {
+    btn.setAttribute("aria-selected", (btn.dataset.sourceId || "") === sourceId ? "true" : "false");
+  });
+  document.querySelectorAll("[data-gh-period]").forEach((btn) => {
+    btn.setAttribute("aria-selected", btn.dataset.ghPeriod === githubPeriod ? "true" : "false");
+  });
+}
+
+function setLoading(message) {
+  $("placeholder").style.display = "block";
+  $("placeholder").textContent = message || "加载中...";
+  $("listNews").hidden = true;
+  $("wrapGh").hidden = true;
+  $("pager").hidden = true;
+}
+
+function renderNewsList(state) {
+  const el = $("listNews");
+  $("placeholder").style.display = "none";
+  $("wrapGh").hidden = true;
+  el.hidden = false;
+  el.innerHTML = "";
+
+  $("resultMeta").textContent = state.total ? "已载入 " + state.items.length + " / " + state.total + " 条" : "";
+
+  if (!state.items.length) {
+    el.innerHTML = '<li><p class="state-msg">当前筛选下暂无内容</p></li>';
+  } else {
+    const frag = document.createDocumentFragment();
+    state.items.forEach((it) => {
+      const li = document.createElement("li");
+      const time = it.published_at_display || it.fetched_at_display || "";
+      const source = it.source || it.source_id || "来源";
+      li.innerHTML =
+        '<a class="row-link" href="' +
+        esc(it.url) +
+        '" target="_blank" rel="noopener noreferrer">' +
+        '<span class="row-title">' +
+        esc(it.title) +
+        "</span>" +
+        '<span class="row-meta"><span class="chip">' +
+        esc(source) +
+        "</span>" +
+        (time ? '<span class="time">' + esc(time) + "</span>" : "") +
+        "</span></a>";
+      frag.appendChild(li);
+    });
+    el.appendChild(frag);
+  }
+
+  $("pager").hidden = !state.hasMore;
+  $("btnMore").disabled = loadingMore;
+  $("btnMore").textContent = loadingMore ? "加载中..." : "加载更多";
+}
+
+function renderGithub(items) {
+  const el = $("listGh");
+  $("listNews").hidden = true;
+  $("wrapGh").hidden = false;
+  $("placeholder").style.display = "none";
+  $("pager").hidden = true;
+  $("resultMeta").textContent = items.length ? items.length + " 个仓库" : "";
+  el.innerHTML = "";
+
+  const note = $("ghBatchNote");
+  const hint = GH_PERIOD_HINT[githubPeriod] || "";
+  const updated = items[0] && items[0].batch_id_display ? "更新于 " + items[0].batch_id_display : "";
+  note.textContent = [updated, hint].filter(Boolean).join(" · ");
+  note.hidden = !note.textContent;
+
+  if (!items.length) {
+    el.innerHTML = '<li><p class="state-msg">本周期暂无数据，可先执行同步。</p></li>';
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  items.forEach((it) => {
+    const li = document.createElement("li");
+    li.innerHTML =
+      '<div class="gh-row"><div class="gh-rank">' +
+      esc(it.rank) +
+      '</div><div class="gh-body"><a class="gh-title" href="' +
+      esc(it.url) +
+      '" target="_blank" rel="noopener noreferrer">' +
+      esc(it.repo_name) +
+      "</a>" +
+      (it.description ? '<p class="gh-desc">' + esc(it.description) + "</p>" : "") +
+      '<div class="gh-meta">' +
+      (it.language ? "<span>" + esc(it.language) + "</span>" : "") +
+      (it.stars_today ? "<span>" + esc(it.stars_today) + "</span>" : "") +
+      "</div></div></div>";
+    frag.appendChild(li);
+  });
+  el.appendChild(frag);
+}
+
+function renderCurrentView() {
+  clearMsg();
+  updateHead();
+  syncTabState();
+  if (megaTab === "github") {
+    if (githubCache.has(githubPeriod)) renderGithub(githubCache.get(githubPeriod));
+    else setLoading("加载 GitHub 趋势...");
+    return;
+  }
+  const state = getNewsState();
+  if (state.loaded) renderNewsList(state);
+  else setLoading("加载资讯...");
+}
+
+async function loadSourcesAndStats() {
+  const [rs, st] = await Promise.all([fetch(apiUrl("/api/sources")), fetch(apiUrl("/api/stats"))]);
+  if (!rs.ok) throw new Error("信源加载失败。");
+  const ms = await rs.json();
+  manifest.domestic = ms.domestic || [];
+  manifest.international = ms.international || [];
+
+  if (st.ok) {
+    const s = await st.json();
+    const t = s.latest_github_batch_display ? " · GitHub " + s.latest_github_batch_display : "";
+    $("statLine").textContent = "收录 " + s.news_count + " 条" + t;
+  }
+}
+
+async function loadNewsPage(reset) {
+  if (megaTab === "github") return;
+  const state = getNewsState();
+  if (reset && state.loaded) {
+    renderNewsList(state);
+    return;
+  }
+
+  const nextPage = reset ? 1 : state.page + 1;
+  loadingMore = !reset;
+  if (reset) setLoading("加载资讯...");
+  else renderNewsList(state);
+
+  try {
+    const params = new URLSearchParams({
+      region: megaTab,
+      page: String(nextPage),
+      page_size: String(PAGE_SIZE),
+    });
+    if (sourceId) params.set("source_id", sourceId);
+    const r = await fetch(apiUrl("/api/news?" + params.toString()));
+    if (!r.ok) throw new Error("资讯加载失败。");
+    const data = await r.json();
+    const target = getNewsState();
+    target.items = nextPage === 1 ? data.items || [] : target.items.concat(data.items || []);
+    target.total = data.total || 0;
+    target.page = data.page || nextPage;
+    target.hasMore = !!data.has_more;
+    target.loaded = true;
+    renderNewsList(target);
+  } catch (e) {
+    showErr(e.message || String(e));
+  } finally {
+    loadingMore = false;
+    const latest = getNewsState();
+    if (latest.loaded) renderNewsList(latest);
+  }
+}
+
+async function loadGithubPeriod() {
+  if (megaTab !== "github") return;
+  if (githubCache.has(githubPeriod)) {
+    renderGithub(githubCache.get(githubPeriod));
+    return;
+  }
+  setLoading("加载 GitHub 趋势...");
+  try {
+    const r = await fetch(apiUrl("/api/github/trending?period=" + encodeURIComponent(githubPeriod)));
+    if (!r.ok) throw new Error("GitHub 趋势加载失败。");
+    const data = await r.json();
+    githubCache.set(githubPeriod, data.items || []);
+    renderGithub(githubCache.get(githubPeriod));
+  } catch (e) {
+    showErr(e.message || String(e));
+  }
+}
+
+document.querySelectorAll(".primary-tabs [data-mega]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    megaTab = btn.dataset.mega || "domestic";
+    sourceId = "";
+    githubPeriod = megaTab === "github" ? githubPeriod : "daily";
+    buildSubTabs();
+    renderCurrentView();
+    if (megaTab === "github") loadGithubPeriod();
+    else loadNewsPage(true);
+    pushHash();
+  });
+});
+
+window.addEventListener("hashchange", () => {
+  normalizeStateFromHash();
+  buildSubTabs();
+  renderCurrentView();
+  if (megaTab === "github") loadGithubPeriod();
+  else loadNewsPage(true);
+});
+
+$("btnMore").addEventListener("click", () => loadNewsPage(false));
+
+$("btnLogout").addEventListener("click", async () => {
+  try {
+    await fetch(apiUrl("/api/auth/logout"), {
+      method: "POST",
+      credentials: "same-origin",
+    });
+  } finally {
+    await loadAuthState();
+  }
+});
+
+const SYNC_COOLDOWN_MS = 30 * 60 * 1000;
+const LS_LAST_SYNC = "knologyNewsLastManualSync";
+let syncInFlight = false;
+
+function syncCooldownRemainingMs() {
+  const last = parseInt(localStorage.getItem(LS_LAST_SYNC) || "0", 10);
+  return last ? Math.max(0, SYNC_COOLDOWN_MS - (Date.now() - last)) : 0;
+}
+
+function syncCooldownHuman(remMs) {
+  return Math.max(1, Math.ceil(remMs / 60000)) + " 分钟";
+}
+
+function updateSyncButton() {
+  const btn = $("btnSync");
+  const label = $("syncLabel");
+  if (syncInFlight) {
+    btn.disabled = true;
+    label.textContent = "同步中";
+    return;
+  }
+  const rem = syncCooldownRemainingMs();
+  if (rem > 0) {
+    btn.disabled = true;
+    label.textContent = syncCooldownHuman(rem);
+  } else {
+    btn.disabled = false;
+    label.textContent = "同步";
+  }
+}
+
+$("btnSync").addEventListener("click", async () => {
+  const rem = syncCooldownRemainingMs();
+  if (rem > 0) {
+    showErr("同步过于频繁，请约 " + syncCooldownHuman(rem) + " 后再试。");
+    return;
+  }
+  syncInFlight = true;
+  updateSyncButton();
+  try {
+    const r = await fetch(apiUrl("/api/update"), {
+      method: "POST",
+      headers: { "X-Update-Token": localStorage.getItem("updateToken") || "" },
+    });
+    if (r.status === 401) {
+      const t = prompt("如需同步，请输入访问口令：");
+      if (t) localStorage.setItem("updateToken", t);
+      const r2 = await fetch(apiUrl("/api/update"), {
+        method: "POST",
+        headers: { "X-Update-Token": localStorage.getItem("updateToken") || "" },
+      });
+      if (!r2.ok) throw new Error("同步未授权或失败。");
+    } else if (!r.ok) {
+      throw new Error("同步失败。");
+    }
+    localStorage.setItem(LS_LAST_SYNC, String(Date.now()));
+    newsCache.clear();
+    githubCache.clear();
+    await loadSourcesAndStats();
+    buildSubTabs();
+    if (megaTab === "github") await loadGithubPeriod();
+    else await loadNewsPage(true);
+  } catch (e) {
+    showErr(e.message || String(e));
+  } finally {
+    syncInFlight = false;
+    updateSyncButton();
+  }
+});
+
+async function init() {
+  setAssetLinks();
+  loadAuthState();
+  try {
+    await loadSourcesAndStats();
+    normalizeStateFromHash();
+    buildSubTabs();
+    renderCurrentView();
+    if (megaTab === "github") await loadGithubPeriod();
+    else await loadNewsPage(true);
+  } catch (e) {
+    showErr(e.message || String(e));
+  }
+  updateSyncButton();
+  setInterval(updateSyncButton, 30000);
+}
+
+init();

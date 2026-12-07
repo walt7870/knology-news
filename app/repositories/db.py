@@ -1,0 +1,472 @@
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Any, Generator
+
+from app.config import DB_PATH, RETENTION_DAYS
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {r[1] for r in rows}
+
+
+def _migrate_news(conn: sqlite3.Connection) -> None:
+    cols = _table_columns(conn, "news")
+    if "region" not in cols:
+        conn.execute("ALTER TABLE news ADD COLUMN region TEXT")
+    if "source_id" not in cols:
+        conn.execute("ALTER TABLE news ADD COLUMN source_id TEXT")
+    conn.execute(
+        """
+        UPDATE news SET region = CASE
+            WHEN category IN ('cn', 'comm') THEN 'domestic'
+            WHEN category IN ('ai', 'tech') THEN 'international'
+            ELSE COALESCE(region, 'international')
+        END
+        WHERE region IS NULL OR region = ''
+        """
+    )
+    conn.execute(
+        """
+        UPDATE news SET source_id = 'legacy'
+        WHERE source_id IS NULL OR source_id = ''
+        """
+    )
+
+
+def _migrate_github_trending(conn: sqlite3.Connection) -> None:
+    cols = _table_columns(conn, "github_trending")
+    if "period" not in cols:
+        conn.execute("ALTER TABLE github_trending ADD COLUMN period TEXT DEFAULT 'daily'")
+    if "fetched_at" not in cols:
+        conn.execute("ALTER TABLE github_trending ADD COLUMN fetched_at TEXT")
+    conn.execute(
+        """
+        UPDATE github_trending SET fetched_at = batch_id
+        WHERE (fetched_at IS NULL OR fetched_at = '')
+          AND batch_id IS NOT NULL AND batch_id != ''
+        """
+    )
+    conn.execute(
+        """
+        UPDATE github_trending SET period = 'daily'
+        WHERE period IS NULL OR period = ''
+        """
+    )
+
+
+def _init_auth_tables(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            last_login_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_users_username ON users (username);
+
+        CREATE TABLE IF NOT EXISTS user_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            token_hash TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_user_sessions_token_hash ON user_sessions (token_hash);
+        CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions (expires_at);
+        """
+    )
+
+
+def init_db() -> None:
+    DATA_DIR = DB_PATH.parent
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with get_conn() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS news (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                url TEXT NOT NULL UNIQUE,
+                summary TEXT,
+                category TEXT NOT NULL,
+                source TEXT,
+                published_at TEXT,
+                fetched_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_news_category_fetched
+                ON news (category, fetched_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_news_fetched ON news (fetched_at);
+
+            CREATE TABLE IF NOT EXISTS github_trending (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                rank INTEGER NOT NULL,
+                repo_name TEXT NOT NULL,
+                url TEXT NOT NULL,
+                description TEXT,
+                language TEXT,
+                stars_today TEXT,
+                batch_id TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_gh_batch ON github_trending (batch_id DESC);
+            """
+        )
+        _migrate_news(conn)
+        _migrate_github_trending(conn)
+        _init_auth_tables(conn)
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_news_region_source_fetched
+            ON news (region, source_id, fetched_at DESC)
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_news_region_fetched_id
+            ON news (region, fetched_at DESC, id DESC)
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_gh_period_fetched
+            ON github_trending (period, fetched_at DESC)
+            """
+        )
+        conn.commit()
+
+
+@contextmanager
+def get_conn() -> Generator[sqlite3.Connection, None, None]:
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def prune_old_rows() -> dict[str, int]:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
+    cutoff_s = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+    with get_conn() as conn:
+        c1 = conn.execute("DELETE FROM news WHERE fetched_at < ?", (cutoff_s,)).rowcount
+        c2 = conn.execute(
+            "DELETE FROM github_trending WHERE fetched_at < ?", (cutoff_s,)
+        ).rowcount
+        conn.commit()
+    return {"news_deleted": c1, "github_deleted": c2}
+
+
+def upsert_news(
+    title: str,
+    url: str,
+    summary: str | None,
+    source_label: str | None,
+    published_at: str | None,
+    *,
+    region: str,
+    source_id: str,
+) -> bool:
+    """category 列写入 region，兼容旧索引；展示用 source、source_id。"""
+    fetched = _utc_now()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO news (title, url, summary, category, source, published_at, fetched_at, region, source_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(url) DO UPDATE SET
+                title = excluded.title,
+                summary = COALESCE(excluded.summary, news.summary),
+                source = excluded.source,
+                published_at = COALESCE(excluded.published_at, news.published_at),
+                fetched_at = excluded.fetched_at,
+                region = excluded.region,
+                source_id = excluded.source_id,
+                category = excluded.category
+            """,
+            (
+                title,
+                url,
+                summary,
+                region,
+                source_label,
+                published_at,
+                fetched,
+                region,
+                source_id,
+            ),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def insert_github_batch(
+    items: list[dict[str, Any]],
+    period: str,
+    fetched_at: str | None = None,
+) -> None:
+    ts = fetched_at or _utc_now()
+    with get_conn() as conn:
+        for row in items:
+            conn.execute(
+                """
+                INSERT INTO github_trending
+                (rank, repo_name, url, description, language, stars_today, batch_id, period, fetched_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    row["rank"],
+                    row["repo_name"],
+                    row["url"],
+                    row.get("description"),
+                    row.get("language"),
+                    row.get("stars_today"),
+                    ts,
+                    period,
+                    ts,
+                ),
+            )
+        conn.commit()
+
+
+def latest_github_fetched_at(period: str = "daily") -> str | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT MAX(fetched_at) AS m FROM github_trending WHERE period = ?",
+            (period,),
+        ).fetchone()
+        return row["m"] if row and row["m"] else None
+
+
+def fetch_news_rows(
+    region: str | None,
+    limit: int = 200,
+    source_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """
+    region: domestic | international | None（全部资讯，不推荐用于新 UI）
+    source_id: 可选，筛选单信源
+    """
+    with get_conn() as conn:
+        if region and source_id:
+            rows = conn.execute(
+                """
+                SELECT title, url, summary, category, source, published_at, fetched_at,
+                       region, source_id
+                FROM news
+                WHERE region = ? AND source_id = ?
+                ORDER BY fetched_at DESC, published_at DESC
+                LIMIT ?
+                """,
+                (region, source_id, limit),
+            ).fetchall()
+        elif region:
+            rows = conn.execute(
+                """
+                SELECT title, url, summary, category, source, published_at, fetched_at,
+                       region, source_id
+                FROM news
+                WHERE region = ?
+                ORDER BY fetched_at DESC, published_at DESC
+                LIMIT ?
+                """,
+                (region, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT title, url, summary, category, source, published_at, fetched_at,
+                       region, source_id
+                FROM news
+                ORDER BY fetched_at DESC, published_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def fetch_news_page(
+    region: str,
+    page: int = 1,
+    page_size: int = 36,
+    source_id: str | None = None,
+    allowed_source_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), 100)
+    offset = (page - 1) * page_size
+    where = ["region = ?"]
+    params: list[Any] = [region]
+    if source_id:
+        where.append("source_id = ?")
+        params.append(source_id)
+    elif allowed_source_ids is not None:
+        if not allowed_source_ids:
+            return {
+                "items": [],
+                "total": 0,
+                "page": page,
+                "page_size": page_size,
+                "has_more": False,
+            }
+        placeholders = ", ".join("?" for _ in allowed_source_ids)
+        where.append(f"source_id IN ({placeholders})")
+        params.extend(allowed_source_ids)
+    where_sql = " AND ".join(where)
+
+    with get_conn() as conn:
+        total = conn.execute(
+            f"SELECT COUNT(*) AS c FROM news WHERE {where_sql}",
+            params,
+        ).fetchone()["c"]
+        rows = conn.execute(
+            f"""
+            SELECT id, title, url, category, source, published_at, fetched_at,
+                   region, source_id
+            FROM news
+            WHERE {where_sql}
+            ORDER BY fetched_at DESC, published_at DESC, id DESC
+            LIMIT ? OFFSET ?
+            """,
+            [*params, page_size, offset],
+        ).fetchall()
+
+    return {
+        "items": [dict(r) for r in rows],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "has_more": offset + len(rows) < total,
+    }
+
+
+def fetch_github_rows(period: str = "daily") -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        sub = conn.execute(
+            "SELECT MAX(fetched_at) AS m FROM github_trending WHERE period = ?",
+            (period,),
+        ).fetchone()
+        mx = sub["m"] if sub else None
+        if not mx:
+            return []
+        rows = conn.execute(
+            """
+            SELECT rank, repo_name, url, description, language, stars_today,
+                   batch_id, period, fetched_at
+            FROM github_trending
+            WHERE period = ? AND fetched_at = ?
+            ORDER BY rank ASC
+            """,
+            (period, mx),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def create_user(username: str, password_hash: str) -> dict[str, Any]:
+    now = _utc_now()
+    with get_conn() as conn:
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO users (username, password_hash, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (username, password_hash, now),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError as e:
+            raise ValueError("username exists") from e
+        row = conn.execute(
+            "SELECT id, username, created_at, last_login_at FROM users WHERE id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+    return dict(row)
+
+
+def find_user_by_username(username: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT id, username, password_hash, created_at, last_login_at
+            FROM users
+            WHERE username = ?
+            """,
+            (username,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def mark_user_login(user_id: int) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE users SET last_login_at = ? WHERE id = ?",
+            (_utc_now(), user_id),
+        )
+        conn.commit()
+
+
+def create_user_session(user_id: int, token_hash: str, expires_at: str) -> None:
+    now = _utc_now()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_sessions (user_id, token_hash, created_at, expires_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (user_id, token_hash, now, expires_at),
+        )
+        conn.commit()
+
+
+def fetch_user_by_session(token_hash: str) -> dict[str, Any] | None:
+    now = _utc_now()
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT u.id, u.username, u.created_at, u.last_login_at, s.expires_at
+            FROM user_sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ? AND s.expires_at > ?
+            """,
+            (token_hash, now),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def delete_user_session(token_hash: str) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM user_sessions WHERE token_hash = ?", (token_hash,))
+        conn.commit()
+
+
+def prune_expired_sessions() -> int:
+    now = _utc_now()
+    with get_conn() as conn:
+        n = conn.execute(
+            "DELETE FROM user_sessions WHERE expires_at <= ?",
+            (now,),
+        ).rowcount
+        conn.commit()
+    return n
+
+
+def stats() -> dict[str, Any]:
+    with get_conn() as conn:
+        n_news = conn.execute("SELECT COUNT(*) AS c FROM news").fetchone()["c"]
+        n_gh = conn.execute("SELECT COUNT(*) AS c FROM github_trending").fetchone()["c"]
+        last_gh = latest_github_fetched_at("daily")
+    return {
+        "news_count": n_news,
+        "github_rows": n_gh,
+        "latest_github_batch": last_gh,
+        "retention_days": RETENTION_DAYS,
+    }

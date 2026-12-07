@@ -1,0 +1,34 @@
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR)))
+DB_PATH = DATA_DIR / "data.db"
+RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "5"))
+UPDATE_TOKEN = os.environ.get("UPDATE_TOKEN", "")
+# 可选：网页登录口令；设置后登录页可写入会话 Cookie（见 POST /api/auth/login）
+LOGIN_PASSWORD = os.environ.get("LOGIN_PASSWORD", "")
+
+# 与 nginx 反代子路径一致（写死，勿改环境变量）
+URL_PREFIX = "/knology-news"
+
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+)
+
+# 可选：覆盖量子位 RSS URL（官方 /feed 或 /feed/atom 在你所在网络 403 时，可填自建 RSSHub 等）
+QBITAI_RSS_URL = os.environ.get("QBITAI_RSS_URL", "").strip()
+# 量子位 RSS 被 CDN 拦截时，优先用 WordPress REST API 兜底。
+QBITAI_API_URL = os.environ.get(
+    "QBITAI_API_URL",
+    "https://www.qbitai.com/wp-json/wp/v2/posts",
+).strip()
+
+# RSS 信源清单见 app/rss_sources.py（RSS_FEEDS）
+
+# GitHub 趋势：日/周/月为 trending 页；季/年榜用 Search API（新建仓库 + 按星标排序）
+GITHUB_TRENDING_BASE = "https://github.com/trending"
+GITHUB_TOP_N = 10
+# 可选：提高 api.github.com 搜索接口额度
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
