@@ -60,9 +60,17 @@ async function loadAuthState() {
 
 function esc(s) {
   if (s == null) return "";
-  const d = document.createElement("div");
-  d.textContent = s;
-  return d.innerHTML;
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// 链接来自第三方 RSS，只放行 http(s)，避免 javascript: 等协议。
+function safeUrl(u) {
+  try {
+    const url = new URL(String(u || ""), location.href);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : "#";
+  } catch {
+    return "#";
+  }
 }
 
 function showErr(t) {
@@ -224,7 +232,7 @@ function renderNewsList(state) {
       const source = it.source || it.source_id || "来源";
       li.innerHTML =
         '<a class="row-link" href="' +
-        esc(it.url) +
+        esc(safeUrl(it.url)) +
         '" target="_blank" rel="noopener noreferrer">' +
         '<span class="row-title">' +
         esc(it.title) +
@@ -271,7 +279,7 @@ function renderGithub(items) {
       '<div class="gh-row"><div class="gh-rank">' +
       esc(it.rank) +
       '</div><div class="gh-body"><a class="gh-title" href="' +
-      esc(it.url) +
+      esc(safeUrl(it.url)) +
       '" target="_blank" rel="noopener noreferrer">' +
       esc(it.repo_name) +
       "</a>" +
@@ -456,6 +464,11 @@ $("btnSync").addEventListener("click", async () => {
         headers: { "X-Update-Token": localStorage.getItem("updateToken") || "" },
       });
       if (!r2.ok) throw new Error("同步未授权或失败。");
+    } else if (r.status === 409) {
+      throw new Error("服务器正在同步，请稍后刷新。");
+    } else if (r.status === 429) {
+      const wait = parseInt(r.headers.get("Retry-After") || "0", 10);
+      throw new Error("服务器刚同步过" + (wait ? "，约 " + syncCooldownHuman(wait * 1000) + "后可再次同步" : "") + "。");
     } else if (!r.ok) {
       throw new Error("同步失败。");
     }

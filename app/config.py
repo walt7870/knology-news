@@ -6,6 +6,8 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR)))
 DB_PATH = DATA_DIR / "data.db"
 RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "5"))
 UPDATE_TOKEN = os.environ.get("UPDATE_TOKEN", "")
+# POST /api/update 两次全量抓取之间的最短间隔（秒），防止被反复触发
+UPDATE_MIN_INTERVAL = int(os.environ.get("UPDATE_MIN_INTERVAL", "900"))
 # 可选：网页登录口令；设置后登录页可写入会话 Cookie（见 POST /api/auth/login）
 LOGIN_PASSWORD = os.environ.get("LOGIN_PASSWORD", "")
 

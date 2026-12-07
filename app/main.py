@@ -4,6 +4,8 @@ import hashlib
 import hmac
 import re
 import secrets
+import threading
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -17,7 +19,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app.config import BASE_DIR, LOGIN_PASSWORD, UPDATE_TOKEN, URL_PREFIX
+from app.config import BASE_DIR, LOGIN_PASSWORD, UPDATE_MIN_INTERVAL, UPDATE_TOKEN, URL_PREFIX
 from app.repositories.db import (
     create_user,
     create_user_session,
@@ -133,6 +135,16 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _legacy_session_value() -> str:
+    """旧口令模式的会话值由口令派生，客户端无法伪造；改口令即令旧会话失效。"""
+    sig = hmac.new(LOGIN_PASSWORD.encode("utf-8"), b"knology-legacy-session", "sha256").hexdigest()
+    return "legacy." + sig
+
+
+def _is_legacy_session(value: str) -> bool:
+    return bool(LOGIN_PASSWORD) and hmac.compare_digest(value, _legacy_session_value())
+
+
 def _public_user(user: dict) -> dict:
     return {
         "id": user["id"],
@@ -178,7 +190,7 @@ def api_auth_status():
 def api_auth_me(knology_session: str | None = Cookie(None, alias=SESSION_COOKIE)):
     if not knology_session:
         return {"authenticated": False, "user": None}
-    if knology_session == "legacy":
+    if _is_legacy_session(knology_session):
         return {"authenticated": True, "user": {"id": 0, "username": "legacy"}}
     user = fetch_user_by_session(_token_hash(knology_session))
     if not user:
@@ -211,11 +223,11 @@ def api_auth_login(body: LoginBody):
             raise HTTPException(401, "invalid username or password")
         return _issue_session_response(user)
 
-    if LOGIN_PASSWORD and password == LOGIN_PASSWORD:
+    if LOGIN_PASSWORD and hmac.compare_digest(password.encode("utf-8"), LOGIN_PASSWORD.encode("utf-8")):
         r = JSONResponse({"ok": True, "user": {"id": 0, "username": "legacy"}})
         r.set_cookie(
             SESSION_COOKIE,
-            "legacy",
+            _legacy_session_value(),
             max_age=SESSION_MAX_AGE,
             httponly=True,
             samesite="lax",
@@ -228,7 +240,7 @@ def api_auth_login(body: LoginBody):
 @router.post("/api/auth/logout")
 def api_auth_logout(knology_session: str | None = Cookie(None, alias=SESSION_COOKIE)):
     r = JSONResponse({"ok": True})
-    if knology_session and knology_session != "legacy":
+    if knology_session and not knology_session.startswith("legacy"):
         delete_user_session(_token_hash(knology_session))
     r.delete_cookie(SESSION_COOKIE, path=URL_PREFIX)
     return r
@@ -292,17 +304,31 @@ def api_github(period: str | None = Query(None, description="daily | weekly | mo
     }
 
 
+_update_lock = threading.Lock()
+_last_update_started = 0.0
+
+
 @router.post("/api/update")
 def api_update(x_update_token: str | None = Header(None, alias="X-Update-Token")):
-    if UPDATE_TOKEN:
-        if x_update_token != UPDATE_TOKEN:
-            raise HTTPException(401, "invalid or missing X-Update-Token")
+    """手动触发全量抓取。一次只跑一个；两次之间至少间隔 UPDATE_MIN_INTERVAL 秒。"""
+    global _last_update_started
+    if UPDATE_TOKEN and not hmac.compare_digest(x_update_token or "", UPDATE_TOKEN):
+        raise HTTPException(401, "invalid or missing X-Update-Token")
+    if not _update_lock.acquire(blocking=False):
+        raise HTTPException(409, "update already running")
     try:
-        result = run_all()
+        wait = int(_last_update_started + UPDATE_MIN_INTERVAL - time.monotonic())
+        if _last_update_started and wait > 0:
+            raise HTTPException(429, "update ran recently", headers={"Retry-After": str(wait)})
+        _last_update_started = time.monotonic()
+        try:
+            result = run_all()
+        except Exception as e:
+            log.exception("API update failed")
+            raise HTTPException(500, "update failed") from e
         return {"ok": True, "result": result}
-    except Exception as e:
-        log.exception("API update failed")
-        raise HTTPException(500, str(e)) from e
+    finally:
+        _update_lock.release()
 
 
 def _read_static_html(name: str) -> str:

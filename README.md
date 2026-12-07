@@ -78,7 +78,7 @@ dep.sh                    # SSH / rsync 发布入口
 | GET | `/knology-news/api/sources` | 信源 id / 标签（供前端子标签），不含 RSS URL |
 | GET | `/knology-news/api/news?region=domestic\|international&page=1&page_size=36` | 分页资讯列表；可选 `source_id=<信源id>` 筛选单源；返回 `total` / `has_more` |
 | GET | `/knology-news/api/github/trending?period=daily` | 单周期榜单；`period` 可为 `daily` / `weekly` / `monthly` / `quarterly` / `yearly`；不传则保留旧版 `by_period` 全量返回 |
-| POST | `/knology-news/api/update` | 触发全量更新（若配置了 `UPDATE_TOKEN`，需头 `X-Update-Token`） |
+| POST | `/knology-news/api/update` | 触发全量更新；同一时间只跑一次（否则 409），两次间隔至少 `UPDATE_MIN_INTERVAL` 秒（默认 900，否则 429 并带 `Retry-After`）；配置了 `UPDATE_TOKEN` 时需头 `X-Update-Token` |
 | GET | `/knology-news/api/auth/status` | 登录/注册开关状态；兼容旧 `LOGIN_PASSWORD` 口令模式 |
 | GET | `/knology-news/api/auth/me` | 当前会话用户 |
 | POST | `/knology-news/api/auth/register` | JSON `{"username":"…","password":"…"}`，注册成功后设置会话 Cookie |
@@ -100,6 +100,7 @@ dep.sh                    # SSH / rsync 发布入口
 ```bash
 python scripts/check_sources.py
 python scripts/check_sources.py --only qbitai dbanotes
+pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```
 
@@ -107,6 +108,7 @@ python -m unittest discover -s tests -v
 
 ## 说明
 
-- 公开部署时请设置 `UPDATE_TOKEN`，保护会触发外部抓取和数据写入的更新接口。
+- 公开部署时建议设置 `UPDATE_TOKEN`；未设置时任何人都能点「同步」，只受 `UPDATE_MIN_INTERVAL` 限频。
+- 列表按发布时间倒序（无发布时间时用链接中的日期或首次入库时间）；保留期按「最近一次仍出现在 RSS 中」计算，更新频率低的博客也不会被清空。
 - GitHub 页面结构可能变更，若解析失败请检查 `app/services/fetch_github.py` 中的选择器。
 - 请遵守各站点 robots / 使用条款；RSS 优先于整站爬取。
