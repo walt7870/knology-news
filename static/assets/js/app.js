@@ -327,6 +327,26 @@ function renderNewsList(state) {
   $("btnMore").textContent = loadingMore ? "加载中…" : "加载更多";
 }
 
+// 仓库用法解读：由服务端调用大模型根据 README 整理，全部按纯文本转义后展示
+function guideHtml(g) {
+  if (!g) return "";
+  const list = (arr, tag) =>
+    arr && arr.length ? "<" + tag + ">" + arr.map((x) => "<li>" + esc(x) + "</li>").join("") + "</" + tag + ">" : "";
+  const sec = (title, body) => (body ? '<div class="guide-sec"><h4>' + title + "</h4>" + body + "</div>" : "");
+  const code = (arr) => (arr && arr.length ? arr.map((c) => "<pre><code>" + esc(c) + "</code></pre>").join("") : "");
+  return (
+    '<details class="guide"><summary>怎么用</summary><div class="guide-body">' +
+    sec("适合", g.audience ? "<p>" + esc(g.audience) + "</p>" : "") +
+    sec("安装", code(g.install)) +
+    sec("上手", list(g.usage, "ol")) +
+    sec("示例", g.example ? "<pre><code>" + esc(g.example) + "</code></pre>" : "") +
+    sec("注意", list(g.notes, "ul")) +
+    '<p class="guide-foot">许可证 ' + esc(g.license || "未声明") +
+    " · AI 根据 README 整理" + (g.generated_at_display ? "于 " + esc(g.generated_at_display.slice(0, 10)) : "") +
+    "，执行命令前请核对原仓库</p></div></details>"
+  );
+}
+
 function renderGithub(items) {
   const el = $("listGh");
   $("listNews").hidden = true;
@@ -358,11 +378,14 @@ function renderGithub(items) {
       '" target="_blank" rel="noopener noreferrer">' +
       esc(it.repo_name) +
       "</a>" +
-      (it.description ? '<p class="gh-desc">' + esc(it.description) + "</p>" : "") +
+      (it.guide && it.guide.one_liner ? '<p class="gh-desc">' + esc(it.guide.one_liner) + "</p>" : "") +
+      (it.description ? '<p class="gh-desc' + (it.guide ? " gh-desc-en" : "") + '">' + esc(it.description) + "</p>" : "") +
       '<div class="gh-meta">' +
       (it.language ? '<span class="lang">' + esc(it.language) + "</span>" : "") +
       (it.stars_today ? '<span class="stars">★ ' + esc(it.stars_today) + "</span>" : "") +
-      "</div></div></div>";
+      "</div>" +
+      guideHtml(it.guide) +
+      "</div></div>";
     const lang = li.querySelector(".lang");
     if (lang) lang.style.setProperty("--h", hueOf(it.language));
     frag.appendChild(li);

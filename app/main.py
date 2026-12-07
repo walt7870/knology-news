@@ -26,6 +26,7 @@ from app.repositories.db import (
     create_user_session,
     delete_user_session,
     fetch_github_rows,
+    get_repo_guides,
     fetch_news_page,
     fetch_user_by_session,
     find_user_by_username,
@@ -35,7 +36,8 @@ from app.repositories.db import (
     stats,
 )
 from app.rss_sources import source_ids_for_region, sources_manifest_for_api
-from app.services.time_display import enrich_github_item, enrich_news_item, enrich_stats
+from app.services.repo_guide import repo_key
+from app.services.time_display import enrich_github_item, enrich_news_item, enrich_stats, format_shenzhen
 from app.services.update_data import run_all
 
 GITHUB_UI_PERIODS = (
@@ -340,13 +342,28 @@ def api_news(
     return result
 
 
+def _github_items(rows: list[dict]) -> list[dict]:
+    """附上已生成的中文用法解读（没有则不带 guide 字段）。"""
+    items = [enrich_github_item(r) for r in rows]
+    keys = [repo_key(it.get("url") or "") for it in items]
+    guides = get_repo_guides([k for k in keys if k])
+    for it, k in zip(items, keys):
+        g = guides.get(k or "")
+        if g:
+            g = dict(g)
+            g.pop("pushed_at", None)
+            g["generated_at_display"] = format_shenzhen(g.pop("generated_at", None))
+            it["guide"] = g
+    return items
+
+
 @router.get("/api/github/trending")
 def api_github(period: str | None = Query(None, description="daily | weekly | monthly | quarterly | yearly")):
     if period:
         if period not in GITHUB_UI_PERIODS:
             raise HTTPException(400, "invalid period")
         rows = fetch_github_rows(period)
-        items = [enrich_github_item(r) for r in rows]
+        items = _github_items(rows)
         return {
             "period": period,
             "items": items,
@@ -356,7 +373,7 @@ def api_github(period: str | None = Query(None, description="daily | weekly | mo
     by_period: dict[str, dict] = {}
     for p in GITHUB_UI_PERIODS:
         rows = fetch_github_rows(p)
-        by_period[p] = {"items": [enrich_github_item(r) for r in rows]}
+        by_period[p] = {"items": _github_items(rows)}
     daily_items = by_period.get("daily", {}).get("items", [])
     return {
         "by_period": by_period,

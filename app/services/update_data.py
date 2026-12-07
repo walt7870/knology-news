@@ -15,7 +15,9 @@ load_dotenv()
 from app.config import DB_PATH
 from app.repositories.db import init_db, prune_old_rows, stats
 from app.services.fetch_github import run_github_trending
+from app.services.digest import maybe_send_digest
 from app.services.fetch_rss import run_rss_feeds
+from app.services.repo_guide import run_repo_guides
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,6 +45,24 @@ def _print_rss_counts(counts: dict[str, int]) -> None:
     log.info("  小计: %s 条", ti)
 
 
+def _guides_and_digest(out: dict) -> None:
+    """生成新上榜仓库的中文解读，再按时段推送飞书日报；任一步失败都不影响抓取结果。"""
+    log.info("---------- 仓库用法解读 ----------")
+    try:
+        out["guides"] = run_repo_guides()
+        log.info("  %s", out["guides"])
+    except Exception as e:  # noqa: BLE001
+        log.exception("仓库解读失败: %s", e)
+        out["guides"] = {"error": str(e)}
+    log.info("---------- 飞书日报 ----------")
+    try:
+        out["digest"] = maybe_send_digest()
+        log.info("  %s", out["digest"])
+    except Exception as e:  # noqa: BLE001
+        log.exception("飞书日报推送失败: %s", e)
+        out["digest"] = {"error": str(e)}
+
+
 def run_all() -> dict:
     log.info("======== 开始更新 ========")
     log.info("数据库路径: %s", DB_PATH)
@@ -64,6 +84,8 @@ def run_all() -> dict:
             log.warning("  · %s → %s 条（异常: %s）", name, n, err)
         else:
             log.info("  · %s → %s 条", name, n)
+
+    _guides_and_digest(out)
 
     log.info("---------- 清理超过保留期的数据 ----------")
     out["prune"] = prune_old_rows()
@@ -109,6 +131,7 @@ def main() -> int:
                 log.info("  · %s → %s 条", name, g.get("inserted", 0))
                 if g.get("error"):
                     log.warning("    异常: %s", g["error"])
+            _guides_and_digest(result)
         elif args.news_only:
             log.info("======== 仅更新 RSS 资讯 ========")
             result["rss_feeds"] = run_rss_feeds()

@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -118,6 +119,28 @@ def _init_auth_tables(conn: sqlite3.Connection) -> None:
     )
 
 
+def _init_guide_tables(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS repo_guides (
+            repo TEXT PRIMARY KEY,
+            url TEXT NOT NULL,
+            guide TEXT,
+            model TEXT,
+            created_at TEXT,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            pushed_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS digest_log (
+            day TEXT PRIMARY KEY,
+            sent_at TEXT NOT NULL,
+            repos INTEGER NOT NULL DEFAULT 0
+        );
+        """
+    )
+
+
 def init_db() -> None:
     DATA_DIR = DB_PATH.parent
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -154,6 +177,7 @@ def init_db() -> None:
         _migrate_news(conn)
         _migrate_github_trending(conn)
         _init_auth_tables(conn)
+        _init_guide_tables(conn)
         conn.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_news_region_source_fetched
@@ -526,3 +550,96 @@ def stats() -> dict[str, Any]:
         "latest_github_batch": last_gh,
         "retention_days": RETENTION_DAYS,
     }
+
+
+# ---------- 仓库解读与每日摘要 ----------
+
+
+def get_repo_guide_states(repos: list[str]) -> dict[str, dict[str, Any]]:
+    if not repos:
+        return {}
+    marks = ",".join("?" * len(repos))
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT repo, guide IS NOT NULL AS has_guide, attempts, pushed_at FROM repo_guides WHERE repo IN ({marks})",
+            repos,
+        ).fetchall()
+    return {r["repo"]: dict(r) for r in rows}
+
+
+def get_repo_guides(repos: list[str]) -> dict[str, dict[str, Any]]:
+    if not repos:
+        return {}
+    marks = ",".join("?" * len(repos))
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT repo, guide, created_at, pushed_at FROM repo_guides WHERE guide IS NOT NULL AND repo IN ({marks})",
+            repos,
+        ).fetchall()
+    out = {}
+    for r in rows:
+        try:
+            g = json.loads(r["guide"])
+        except (TypeError, ValueError):
+            continue
+        g["generated_at"] = r["created_at"]
+        g["pushed_at"] = r["pushed_at"]
+        out[r["repo"]] = g
+    return out
+
+
+def save_repo_guide(repo: str, url: str, guide: dict, model: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO repo_guides (repo, url, guide, model, created_at, attempts, last_error)
+            VALUES (?, ?, ?, ?, ?, 1, NULL)
+            ON CONFLICT(repo) DO UPDATE SET
+                url = excluded.url, guide = excluded.guide, model = excluded.model,
+                created_at = excluded.created_at, attempts = repo_guides.attempts + 1, last_error = NULL
+            """,
+            (repo, url, json.dumps(guide, ensure_ascii=False), model, _utc_now()),
+        )
+        conn.commit()
+
+
+def save_repo_guide_error(repo: str, url: str, error: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO repo_guides (repo, url, attempts, last_error) VALUES (?, ?, 1, ?)
+            ON CONFLICT(repo) DO UPDATE SET attempts = repo_guides.attempts + 1, last_error = excluded.last_error
+            """,
+            (repo, url, error),
+        )
+        conn.commit()
+
+
+def mark_repos_pushed(repos: list[str]) -> None:
+    if not repos:
+        return
+    now = _utc_now()
+    with get_conn() as conn:
+        # 还没有解读的仓库也要记下已推送，否则月榜会天天重复
+        conn.executemany(
+            """
+            INSERT INTO repo_guides (repo, url, pushed_at) VALUES (?, ?, ?)
+            ON CONFLICT(repo) DO UPDATE SET pushed_at = COALESCE(repo_guides.pushed_at, excluded.pushed_at)
+            """,
+            [(r, "https://github.com/" + r, now) for r in repos],
+        )
+        conn.commit()
+
+
+def digest_sent(day: str) -> bool:
+    with get_conn() as conn:
+        return conn.execute("SELECT 1 FROM digest_log WHERE day = ?", (day,)).fetchone() is not None
+
+
+def record_digest(day: str, repos: int) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO digest_log (day, sent_at, repos) VALUES (?, ?, ?)",
+            (day, _utc_now(), repos),
+        )
+        conn.commit()

@@ -76,6 +76,21 @@ tests/                    # 单元测试
 */30 * * * * cd /path/to/knology-news && .venv/bin/python update_data.py >> /var/log/tech_news.log 2>&1
 ```
 
+## GitHub 趋势解读与飞书日报（可选）
+
+- **用法解读**：每次定时更新后，对日榜和月榜里新上榜的仓库读取 README 和仓库信息，调用大模型整理成中文卡片：是什么、适合谁、安装命令、上手步骤、最小示例、注意事项。同一个仓库只解读一次，失败的最多重试 3 次。网页 GitHub 标签下每个仓库可以展开「怎么用」查看。需要在 `.env` 配置 `AI_BASE_URL`、`AI_API_KEY`（Anthropic Messages 兼容接口）。
+- **飞书日报**：北京时间 `DIGEST_HOURS`（默认 7 点）那次更新后，往飞书群机器人推送一张卡片：日榜 10 个仓库的一句话解读和安装命令，加上以前没推过的月榜仓库。每天最多一次。需要配置 `FEISHU_WEBHOOK`，机器人开了签名校验时再配 `FEISHU_SECRET`。
+- 两者都没配置时自动跳过，不影响抓取。手动运行：
+
+```bash
+.venv/bin/python -m app.services.repo_guide --limit 3        # 生成待解读仓库中的 3 个
+.venv/bin/python -m app.services.repo_guide --repo owner/name # 重新解读某个仓库
+.venv/bin/python -m app.services.digest --dry-run            # 只打印今天的卡片 JSON
+.venv/bin/python -m app.services.digest --force              # 立即推送一次
+```
+
+解读由模型根据 README 整理，页面和卡片上都注明了「执行命令前请核对原仓库」。README 作为资料交给模型，提示词要求忽略其中的指令；页面按纯文本转义展示。
+
 ## API
 
 | 方法 | 路径 | 说明 |
