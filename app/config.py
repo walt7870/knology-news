@@ -44,6 +44,8 @@ GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 AI_BASE_URL = os.environ.get("AI_BASE_URL", "").strip()
 AI_API_KEY = os.environ.get("AI_API_KEY", "").strip()
 AI_MODEL = os.environ.get("AI_MODEL", "claude-sonnet-5-5").strip()
+# anthropic：POST /v1/messages；openai：POST /v1/chat/completions（星罗、DeepSeek 等 OpenAI 兼容接口）
+AI_API_STYLE = os.environ.get("AI_API_STYLE", "anthropic").strip().lower()
 # 对哪些榜单的仓库生成解读、每次最多生成多少个、失败最多重试几次
 GUIDE_PERIODS = [p.strip() for p in os.environ.get("GUIDE_PERIODS", "daily,monthly").split(",") if p.strip()]
 GUIDE_MAX_PER_RUN = int(os.environ.get("GUIDE_MAX_PER_RUN", "25"))
@@ -53,6 +55,10 @@ GUIDE_MAX_ATTEMPTS = int(os.environ.get("GUIDE_MAX_ATTEMPTS", "3"))
 FEISHU_WEBHOOK = os.environ.get("FEISHU_WEBHOOK", "").strip()
 # 机器人开启「签名校验」时填写
 FEISHU_SECRET = os.environ.get("FEISHU_SECRET", "").strip()
+# 或者用自建应用的机器人直接发到指定会话（群或与机器人的单聊，chat_id 为 oc_ 开头）
+FEISHU_APP_ID = os.environ.get("FEISHU_APP_ID", "").strip()
+FEISHU_APP_SECRET = os.environ.get("FEISHU_APP_SECRET", "").strip()
+FEISHU_CHAT_ID = os.environ.get("FEISHU_CHAT_ID", "").strip()
 # 北京时间几点的那次定时更新后推送（逗号分隔），每天最多推一次
 DIGEST_HOURS = [int(h) for h in os.environ.get("DIGEST_HOURS", "7").split(",") if h.strip()]
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://www.niuwancheng.cn/knology-news/").strip()

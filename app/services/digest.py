@@ -21,7 +21,15 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from app.config import DIGEST_HOURS, FEISHU_SECRET, FEISHU_WEBHOOK, PUBLIC_URL
+from app.config import (
+    DIGEST_HOURS,
+    FEISHU_APP_ID,
+    FEISHU_APP_SECRET,
+    FEISHU_CHAT_ID,
+    FEISHU_SECRET,
+    FEISHU_WEBHOOK,
+    PUBLIC_URL,
+)
 from app.repositories.db import (
     digest_sent,
     fetch_github_rows,
@@ -126,7 +134,39 @@ def build_card(now: datetime) -> tuple[dict, list[str]]:
     return card, pushed
 
 
+def _check(data: dict) -> None:
+    code = data.get("code", data.get("StatusCode", 0))
+    if code != 0:
+        raise RuntimeError(f"飞书返回 {code}: {data.get('msg') or data.get('StatusMessage')}")
+
+
+def _configured() -> bool:
+    return bool(FEISHU_WEBHOOK or (FEISHU_APP_ID and FEISHU_APP_SECRET and FEISHU_CHAT_ID))
+
+
+def send_card_as_app(card: dict) -> None:
+    t = requests.post(
+        "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+        json={"app_id": FEISHU_APP_ID, "app_secret": FEISHU_APP_SECRET},
+        timeout=20,
+    )
+    t.raise_for_status()
+    td = t.json()
+    _check(td)
+    r = requests.post(
+        "https://open.feishu.cn/open-apis/im/v1/messages",
+        params={"receive_id_type": "chat_id"},
+        headers={"Authorization": f"Bearer {td['tenant_access_token']}"},
+        json={"receive_id": FEISHU_CHAT_ID, "msg_type": "interactive", "content": json.dumps(card, ensure_ascii=False)},
+        timeout=20,
+    )
+    _check(r.json())
+
+
 def send_card(card: dict) -> None:
+    if not FEISHU_WEBHOOK:
+        send_card_as_app(card)
+        return
     body: dict = {"msg_type": "interactive", "card": card}
     if FEISHU_SECRET:
         ts = str(int(time.time()))
@@ -134,18 +174,15 @@ def send_card(card: dict) -> None:
         body.update(timestamp=ts, sign=base64.b64encode(sign).decode())
     r = requests.post(FEISHU_WEBHOOK, json=body, timeout=20)
     r.raise_for_status()
-    data = r.json()
-    code = data.get("code", data.get("StatusCode", 0))
-    if code != 0:
-        raise RuntimeError(f"飞书返回 {code}: {data.get('msg') or data.get('StatusMessage')}")
+    _check(r.json())
 
 
 def maybe_send_digest(force: bool = False, dry_run: bool = False) -> dict:
     now = datetime.now(SH)
     day = now.strftime("%Y-%m-%d")
     if not dry_run:
-        if not FEISHU_WEBHOOK:
-            return {"skipped": "FEISHU_WEBHOOK 未配置"}
+        if not _configured():
+            return {"skipped": "飞书未配置（FEISHU_WEBHOOK 或 FEISHU_APP_ID/SECRET/CHAT_ID）"}
         if not force and now.hour not in DIGEST_HOURS:
             return {"skipped": f"{now.hour} 点不在推送时段 {DIGEST_HOURS}"}
         if not force and digest_sent(day):

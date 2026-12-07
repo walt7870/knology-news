@@ -119,6 +119,24 @@ class RepoGuideTests(unittest.TestCase):
                 self.assertEqual(self.rg.run_repo_guides()["failed"], 1)
             self.assertEqual(self.rg.run_repo_guides()["pending"], 0)
 
+    def test_openai_style(self):
+        model = _resp(payload={"choices": [{"message": {"content": json.dumps(GUIDE_JSON)}}]})
+        with patch.object(self.rg, "AI_API_STYLE", "openai"), \
+             patch.object(self.rg.requests, "post", return_value=model) as post:
+            self.assertIn("one_liner", self.rg.call_model("x"))
+        self.assertTrue(post.call_args.args[0].endswith("/v1/chat/completions"))
+        self.assertEqual(post.call_args.kwargs["json"]["messages"][0]["role"], "system")
+
+    def test_send_card_as_app(self):
+        token = _resp(payload={"code": 0, "tenant_access_token": "t"})
+        sent = _resp(payload={"code": 0})
+        with patch.object(self.dg, "FEISHU_WEBHOOK", ""), patch.object(self.dg, "FEISHU_CHAT_ID", "oc_1"), \
+             patch.object(self.dg.requests, "post", side_effect=[token, sent]) as post:
+            self.dg.send_card({"elements": []})
+        call = post.call_args_list[1]
+        self.assertEqual(call.kwargs["json"]["receive_id"], "oc_1")
+        self.assertEqual(call.kwargs["json"]["msg_type"], "interactive")
+
     def test_skips_when_not_configured(self):
         with patch.object(self.rg, "AI_API_KEY", ""):
             self.assertIn("skipped", self.rg.run_repo_guides())

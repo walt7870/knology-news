@@ -19,6 +19,7 @@ import requests
 
 from app.config import (
     AI_API_KEY,
+    AI_API_STYLE,
     AI_BASE_URL,
     AI_MODEL,
     GITHUB_TOKEN,
@@ -120,6 +121,24 @@ def fetch_repo_material(repo: str) -> dict:
 def call_model(user_text: str) -> str:
     if not (AI_BASE_URL and AI_API_KEY):
         raise RuntimeError("AI_BASE_URL / AI_API_KEY 未配置")
+    if AI_API_STYLE == "openai":
+        r = requests.post(
+            AI_BASE_URL.rstrip("/") + "/v1/chat/completions",
+            headers={"Authorization": f"Bearer {AI_API_KEY}", "content-type": "application/json"},
+            json={
+                "model": AI_MODEL,
+                "max_tokens": 1600,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user_text},
+                ],
+            },
+            timeout=120,
+        )
+        if r.status_code >= 400:
+            raise RuntimeError(f"模型接口 HTTP {r.status_code}: {r.text[:200]}")
+        choices = r.json().get("choices") or [{}]
+        return (choices[0].get("message") or {}).get("content") or ""
     r = requests.post(
         AI_BASE_URL.rstrip("/") + "/v1/messages",
         headers={
